@@ -382,12 +382,23 @@ into one `.rt-keys` row each with their summed tally.
 
 A folded fold of accounts, live, also says what they have left together,
 first in its line, with a bar under it like an account row's (`foldQuota`,
-chen2652 on Discord): the Usage page's readings of its accounts (`cardOf`)
+chen2652 on Discord), as tall as theirs and as long: from where its name
+starts to the row's end, lit by routing or not. It stopped short of the
+chevron's column, and in a list 460 to 560px wide `.max560` held it to
+the name's column, 202px short of the end beside the fold's long figure
+in a 960px window, which read as a thinner bar beside the longer words a
+lit fold has, naming the account that answered (chen on Discord, v0.1.5332;
+`routing-fold-bar-size.test.cjs`). It is the Usage page's readings of its
+accounts (`cardOf`)
 put together by quotaall.js's `mergeQuotas`, the same as the Usage page's
-"All N accounts" strip. The figure and the bar are the tightest window
-that says a share of those that stop the accounts, as routing goes by
-them (`stopping`): each account's windows less those its plugin sets
-`aside` (a pool's window, Antigravity's, stands for its models'), put
+"All N accounts" strip. The figure and the bar are the plan's window
+(`planWindow`): of the windows that say a share and stop the accounts, as
+routing goes by them (`stopping`), the longest (credits, a month, a week;
+of two alike, the fuller), not a 5 hours one of them used up. Three
+Command Code accounts, one resting on its 5 hours, showed their 5 hours
+added up while 16.07 of 30 credits were left (chen on Discord, 12-02;
+`routing-plan-bar-total.test.cjs`). Those windows are each account's
+windows less those its plugin sets `aside` (a pool's window, Antigravity's, stands for its models'), put
 together again. WorkBuddy's plan credits and extra credits are set aside
 beside its Total credits, and the bar was the plan's, used up, empty over
 accounts with 72.1% of their credits left (chen on Discord;
@@ -507,7 +518,13 @@ or provider balance listed. See
 
 On the stage, an account's seat tells the same windows in its tooltip,
 under its id (`render`, #1835). The row's status keeps one line: the
-fullest window while idle, what it is doing while it answers. Under it the
+fullest window while idle, what it is doing while it answers. Its bar,
+and the figure the status gives, is its plan's window as the fold's
+(`planSeat`, `planWindow`), from its Usage card: an account whose 5 hours
+is used up says so in red and keeps the bar of its credits, which aren't
+(chen). Where the words are why routing held it back ("all but used up",
+"kept for last", "on credits"), they keep the window routing went by.
+Under it the
 seat tells every window it has, as `winParts` words them (short name, used or
 left as the Usage page's setting says, when it starts again; YujunT46308 on
 X), wrapping on a narrow stage. The one the status already says is not told

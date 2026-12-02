@@ -130,6 +130,10 @@ for (const [ename, engine] of [["chromium", chromium], ["webkit", webkit]]) {
             return Array.from(x.getImageData(2, 2, 1, 1).data);
           }).catch(() => null);
           if (foilCorner) assert.equal(foilCorner[3], 0, `the foil isn't clear past the round corner: ${foilCorner}`);
+          // the shadow lies flat on the stage, outside the card's 3D: inside
+          // it, the turning card passed through its plane and went behind it,
+          // a black band across a platinum or gold card mid-turn
+          assert.ok(await page.evaluate(() => !document.querySelector(".cc-card .cc-ground") && !!document.querySelector(".cc-stage > .cc-ground")), "the card's shadow is inside its 3D");
           // its finish: the card says which, and its body is that metal
           assert.ok(await page.$eval(".cc-card", (el, t) => el.classList.contains("cc-" + t), tier), `not a ${tier} card`);
           const K = await page.evaluate((t) => { const k = window.magpieCard.FINISH[t]; return { body: k.body, chip: k.chip[0] }; }, tier);
@@ -137,19 +141,32 @@ for (const [ename, engine] of [["chromium", chromium], ["webkit", webkit]]) {
           const near = (px, h, d) => rgb(h).every((v, i) => Math.abs(px[i] - v) <= d);
           const bodyPx = await pixel(page, ".cc-front canvas", 500, 20);
           assert.ok(near(bodyPx, K.body, 40) && bodyPx[3] === 255, `the body isn't ${tier} metal (${K.body}): ${bodyPx}`);
-          // the foil is the metal's light, never a rainbow: no point of it
-          // has one channel far over the others but as gold has red over blue
+          // the foil's rainbow is the seal's, a hologram's; everywhere else
+          // it is mostly the metal's own light, the spectrum only showing
+          // through: past the seal, no point of it has green or blue over
+          // red by more than about half what the seal has
           const hue = await page.$eval(".cc-front .cc-foil", (f) => {
             const cv = document.createElement("canvas");
             cv.width = f.width; cv.height = f.height;
             const x = cv.getContext("2d");
             x.drawImage(f, 0, 0);
             const d = x.getImageData(0, 0, cv.width, cv.height).data;
-            let worst = 0;
-            for (let i = 0; i < d.length; i += 4) if (d[i + 3]) worst = Math.max(worst, d[i + 1] - d[i], d[i + 2] - d[i]);
-            return worst;
+            // the seal (card.js SEAL, in a side's 1000 units)
+            const k = cv.width / 1000, [sx, sy, sr] = [876, 219, 60].map((v) => v * k);
+            let out = 0, seal = 0;
+            for (let i = 0; i < d.length; i += 4) {
+              if (!d[i + 3]) continue;
+              const p = i / 4, px = p % cv.width, py = Math.floor(p / cv.width);
+              const v = Math.max(d[i + 1] - d[i], d[i + 2] - d[i]);
+              if (Math.hypot(px - sx, py - sy) <= sr + 2 * k) seal = Math.max(seal, v);
+              else out = Math.max(out, v);
+            }
+            return { out, seal };
           }).catch(() => null);
-          if (hue !== null) assert.ok(hue <= 24, `the foil has a colour that isn't its metal's: ${hue}`);
+          if (hue !== null) {
+            assert.ok(hue.out <= hue.seal * 0.6, `the foil past the seal is as coloured as the seal: ${hue.out} of ${hue.seal}`);
+            assert.ok(hue.seal >= 40, `the seal's foil shows no hologram's colours: ${hue.seal}`);
+          }
           // the picture: GitHub's in its colours (the fake is red), X's a letter
           const face = await pixel(page, ".cc-front canvas", 64 + 22, 176 + 12);
           if (who.github) assert.ok(face[0] > 140 && face[0] > 2.5 * face[1] && face[0] > 2.5 * face[2], `the picture isn't drawn in its colours: ${face}`);
@@ -191,32 +208,43 @@ for (const [ename, engine] of [["chromium", chromium], ["webkit", webkit]]) {
           await page.evaluate(() => {
             const f = window.__frames = [], q = (s) => document.querySelector(s);
             const t0 = performance.now();
+            let end = 0;
             const tick = () => {
               const m = new DOMMatrix(getComputedStyle(q(".cc-flip")).transform);
               const v = (s, k) => +q(s).style.getPropertyValue(k);
               f.push({ m11: m.m11, lift: m.m43, past: q(".cc-card").classList.contains("cc-past"), dimBack: v(".cc-back", "--dim"), glareFront: v(".cc-front", "--glare"), sx: v(".cc-ground", "--sx") });
-              if (performance.now() - t0 < 1500) requestAnimationFrame(tick);
+              // until a while after the turn has ended, however long a busy
+              // machine takes over it
+              const now = performance.now();
+              if (!end && m.m11 < -0.999) end = now;
+              if ((!end || now - end < 300) && now - t0 < 15000) requestAnimationFrame(tick);
+              else f.done = true;
             };
             requestAnimationFrame(tick);
           });
           await page.click(".cc-card");
           assert.equal(await page.getAttribute(".cc-card", "aria-pressed"), "true");
-          if (shots) {
-            await page.waitForFunction(() => Math.abs(new DOMMatrix(getComputedStyle(document.querySelector(".cc-flip")).transform).m11) < 0.4, null, { polling: "raf", timeout: 2000 });
+          // a busy machine can skip every frame of the turn's middle: the
+          // picture of it is for reading, so a turn seen only at its ends
+          // goes without one
+          if (shots && await page.waitForFunction(() => Math.abs(new DOMMatrix(getComputedStyle(document.querySelector(".cc-flip")).transform).m11) < 0.4, null, { polling: "raf", timeout: 2000 }).then(() => true, () => false)) {
             await page.locator(".cc-stage").screenshot({ path: `${shots}/${ename}-${width}-${lang}-${who.id}-mid.png` });
           }
-          await page.waitForTimeout(650);
-          const turned = await page.$eval(".cc-flip", (el) => new DOMMatrix(getComputedStyle(el).transform).m11);
+          // waits on the turn's end, not on its length: a loaded machine
+          // takes longer than the 600ms it is drawn in
+          const turned = await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector(".cc-flip")).transform).m11 < -0.99, null, { timeout: 15000 }).then(() => -1, () => page.$eval(".cc-flip", (el) => new DOMMatrix(getComputedStyle(el).transform).m11));
           assert.ok(turned < -0.99, `not turned over: ${turned}`);
           // the light follows the turn: the card lifts and its shadow narrows,
           // a glare crosses the front as it swings toward the light (above
           // right), and the back comes round dark, turned from it, and lights
           // up as it faces the screen
-          await page.waitForFunction(() => window.__frames.length && window.__frames.at(-1).m11 < -0.999, null, { timeout: 2000 });
+          await page.waitForFunction(() => window.__frames.done, null, { timeout: 20000 });
           const fr = await page.evaluate(() => window.__frames);
           // (the turn is fastest edge-on, so a frame may never land within a few
-          // degrees of it: look at the first part of the back's way round)
-          const edge = fr.filter((f) => f.past && f.m11 > -0.8);
+          // degrees of it: look at the first part of the back's way round,
+          // as far as the back is still shaded over 0.2, to about -0.9, so a
+          // busy machine's sparse frames still land in it)
+          const edge = fr.filter((f) => f.past && f.m11 > -0.88);
           assert.ok(edge.length && Math.max(...edge.map((f) => f.dimBack)) > 0.2, `the back doesn't come round dark: ${edge.map((f) => f.dimBack)}`);
           assert.ok(fr.at(-1).dimBack < 0.1, `the back stays dark: ${fr.at(-1).dimBack}`);
           assert.ok(Math.max(...fr.map((f) => f.glareFront)) > 0.15, "no glare crosses the front");
@@ -227,7 +255,7 @@ for (const [ename, engine] of [["chromium", chromium], ["webkit", webkit]]) {
           assert.equal(seen, "back", `turned over, the screen shows the ${seen}`);
           await page.click(".cc-card");
           assert.equal(await page.getAttribute(".cc-card", "aria-pressed"), "false");
-          await page.waitForTimeout(650);
+          await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector(".cc-flip")).transform).m11 > 0.999, null, { timeout: 15000 });
           seen = await side();
           assert.equal(seen, "front", `turned back, the screen shows the ${seen}`);
           // saves both sides as one picture
