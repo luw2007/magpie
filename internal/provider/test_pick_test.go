@@ -77,6 +77,23 @@ func TestModelTestPinnedToAnAccount(t *testing.T) {
 	}
 }
 
+// A routing group's member keeps its account as the account's stable id
+// (memberAccountKept), and its row's Test sends that id (#4540): the
+// test is asked of that account, not of the one routing takes first.
+func TestModelTestPinnedToAnAccountsStableID(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	p, wrong := twoAccountPlugin(t, ctx, nil)
+	kept, ok := memberAccountKept(p.ID+"/fake-1", "b@fake")
+	if !ok || kept == "b@fake" {
+		t.Fatalf("b@fake kept in a group as %q (%v), not its stable id", kept, ok)
+	}
+	rs := p.TestModels(TestOn(ctx, kept), []string{"fake-1"})
+	if len(rs) != 1 || !rs[0].OK || rs[0].Account != "b@fake" {
+		t.Fatalf("pinned to b@fake by its id %s: %+v (others asked %v)", kept, rs, wrong())
+	}
+}
+
 // tmr11235 on X: "这个开启就直接上线启用了，但我想先测试能不能用再开". A
 // key that is off is offered for a test too, after those on, and a test
 // pinned to it is answered by it while it stays off: routing still never
@@ -96,12 +113,13 @@ func TestModelTestOnAKeyOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	spare, _ := p.accountRef("spare")
 	// the one off is offered, last
 	picks := p.TestPicks()
-	if len(picks) != 3 || picks[0].Name != "first" || picks[0].Off || picks[1].Off || picks[2].Name != "spare" || !picks[2].Off || picks[2].Note != "Off" || picks[1].Note != "" || picks[2].ID != keyID("sk-c") {
+	if len(picks) != 3 || picks[0].Name != "first" || picks[0].Off || picks[1].Off || picks[2].Name != "spare" || !picks[2].Off || picks[2].Note != "Off" || picks[1].Note != "" || picks[2].ID != spare {
 		t.Fatalf("the picks: %+v", picks)
 	}
-	rs := p.TestModels(TestOn(context.Background(), keyID("sk-c")), []string{"m"})
+	rs := p.TestModels(TestOn(context.Background(), spare), []string{"m"})
 	if len(rs) != 1 || !rs[0].OK || rs[0].Account != "spare" {
 		t.Fatalf("pinned to the key that is off: %+v (asked %v)", rs, asked())
 	}
@@ -113,7 +131,7 @@ func TestModelTestOnAKeyOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(q.Keys) != 2 || !q.Keys[1].Off || len(q.KeysOn()) != 2 {
+	if k, ok := q.KeyAccountOf(spare); len(q.Keys) != 3 || !ok || !k.Off || len(q.KeysOn()) != 2 {
 		t.Fatalf("the key off after its test: %+v", q.Keys)
 	}
 	rs = q.TestModels(context.Background(), []string{"m"})

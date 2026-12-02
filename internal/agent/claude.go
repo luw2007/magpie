@@ -146,20 +146,10 @@ func claudeCloud(at place, path string) string {
 // given ("" for the shell): one in path itself is what connecting Claude
 // Code takes out (dropClouds), so Check's, and one elsewhere Outside's.
 func claudeCloudAt(at place, path string) (string, string) {
-	managed := claudeManagedAt(at)
-	global := claudeGlobal(at, filepath.Dir(path))
 	for _, k := range agentenv.ClaudeProviders {
-		set := false
-		for _, f := range []string{managed, path, global} {
-			v, has := edit.GetJSON(f, "env."+k)
-			if !has {
-				continue
-			}
-			if claudeSwitchOn(v) {
-				return f, noticeClaudeCloudFile.say("file", at.native(f), "var", k, "cloud", claudeClouds[k])
-			}
-			set = true
-			break
+		v, f, set := claudeEnvAt(at, path, k)
+		if set && claudeSwitchOn(v) {
+			return f, noticeClaudeCloudFile.say("file", at.native(f), "var", k, "cloud", claudeClouds[k])
 		}
 		// a distro's environment magpie can't read
 		if !set && at.spell == nil && claudeSwitchOn(claudeShellEnv(k)) {
@@ -167,6 +157,22 @@ func claudeCloudAt(at place, path string) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// claudeEnvAt is the value of the variable k that the Claude Code whose
+// settings.json is at path goes by from its settings files, and the file
+// it is set in, as given: Claude Code puts the env of .claude.json, then
+// of the user's settings, then of an administrator's managed settings over
+// the environment it was started in, so the first of managed, path and
+// .claude.json that has k is the one. set is false when none has it (or
+// can be read), and the environment it was started in decides.
+func claudeEnvAt(at place, path, k string) (v, file string, set bool) {
+	for _, f := range []string{claudeManagedAt(at), path, claudeGlobal(at, filepath.Dir(path))} {
+		if v, has := edit.GetJSON(f, "env."+k); has {
+			return v, f, true
+		}
+	}
+	return "", "", false
 }
 
 // claudeManagedAt is the managed settings file (an administrator's) of
@@ -257,6 +263,10 @@ func claudeUnonboard(file string) {
 // subagent's "model: haiku", …), each of which can have a model of its own.
 // A tier that has none follows the main model.
 var claudeTiers = []string{"opus", "sonnet", "haiku", "fable"}
+
+// ClaudeTier reports whether v is one of Claude Code's aliases
+// (claudeTiers), as a subagent's file names its model.
+func ClaudeTier(v string) bool { return slices.Contains(claudeTiers, v) }
 
 // claudeEfforts are the levels Claude Code starts with: settings.json
 // keeps the first four, max is claudeEffortEnv.
@@ -367,6 +377,16 @@ const claudeContextEnv = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
 // first token); settings.FullContext leaves it out, and so does a Claude
 // model, which Anthropic runs to its whole window.
 const claudeCompactEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+// claudeCompactPctEnv is the percent of its auto-compact window at which
+// Claude Code compacts (2.1.327's autocompact threshold: floor(window ×
+// pct / 100), never past the window less 13K, its default; 1 to 100, any
+// other value ignored). magpie writes the percent the user picked for
+// Claude Code (settings.AgentCompactPcts; moooyo on Discord), and leaves
+// one the user set themselves. 2.1.332 reads it only while the window has a
+// source other than "auto": magpie's models ("unknown-model") or a window
+// set anywhere; an Anthropic model with none compacts at the API's limit.
+const claudeCompactPctEnv = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
 
 // claudeOutputEnv is the longest reply Claude Code asks a model for. One it
 // doesn't know (any but Claude's own names) it asks for 32000 at most
@@ -735,7 +755,19 @@ func tierEfforts(model string) []string {
 	return claudeEffortsFor(model)
 }
 
-func claude(home string) *Agent { return claudeIn(here(home)) }
+// claude is Claude Code on this machine. Cindy's bundled copy runs with
+// the user's ~/.claude and ~/.claude.json and makes them on its first run,
+// so with only that copy here they are Cindy's, no Claude Code to list
+// (otherCopy, T_t__biu on X, #7872); its row in the Library stays, as
+// Cindy's copy reads CLAUDE.md, the MCP servers in ~/.claude.json and the
+// skills as Claude Code does (shared, sharedApp).
+func claude(home string) *Agent {
+	a := claudeIn(here(home))
+	a.otherCopy = func() bool { return claudeOnlyCindys(a, home) }
+	a.shared = a.Name
+	a.sharedApp = cindyClaudeHere
+	return a
+}
 
 // claudeRouted says the Claude Code at a place, its settings.json at path,
 // sends its requests to magpie's gateway: its ANTHROPIC_BASE_URL is the
@@ -777,8 +809,18 @@ func claudeIn(at place) *Agent {
 	// answered (#1985, claudeProxied), which a pick keeps (gwAt)
 	routed := func() bool { return claudeRouted(at, path) }
 	gwAt := func() string {
-		if u := env("ANTHROPIC_BASE_URL"); claudeProxied(at, path, u) {
+		u := env("ANTHROPIC_BASE_URL")
+		if claudeProxied(at, path, u) {
 			return u
+		}
+		// behind billion-context's lane (its plugin's …/bili/<upstream>):
+		// the gateway takes the upstream's place, so Claude Code goes
+		// through bili to magpie whether bili or magpie came first, and
+		// after the gateway's port moved (XueYukii on X, #7846). What it
+		// forwarded to before is stashed with the user's endpoint and
+		// comes back behind the lane on Disconnect.
+		if p, _, ok := biliLane(u); ok {
+			return p + at.gw()
 		}
 		return at.gw()
 	}
@@ -792,6 +834,10 @@ func claudeIn(at place) *Agent {
 	// it go with it when magpie next looks (Follow).
 	mainKey := at.key("claude.main")
 	wroteMain := func() string { return cmp.Or(stashShared()[mainKey], env("ANTHROPIC_MODEL")) }
+	// mainWordKey is the word mainWord last wrote, so the alias magpie
+	// wrote, and only that, goes back to the id once Desktop no longer
+	// asks for it (Sync)
+	mainWordKey := at.key("claude.main_word")
 	// how Claude Code signs in to magpie (its sign-in field): with magpie's
 	// key, or ("claudeai") with its own claude.ai sign-in, which it keeps
 	// so: an empty ANTHROPIC_AUTH_TOKEN leaves it signed in, where a key
@@ -925,7 +971,8 @@ func claudeIn(at place) *Agent {
 	// picked since stands for another model, or none of magpie's
 	wroteAlias := func() bool {
 		m, _ := edit.GetJSON(path, "model")
-		if at.id != "" || !contains(claudeTiers, strings.TrimSuffix(m, "[1m]")) {
+		alias := strings.TrimSuffix(m, "[1m]")
+		if at.id != "" || (!contains(claudeTiers, alias) && claudeVersionedTierAlias(alias) == "") {
 			return false
 		}
 		was := strings.TrimSuffix(stashShared()[mainKey], "[1m]")
@@ -1091,6 +1138,40 @@ func claudeIn(at place) *Agent {
 		}
 		return nil
 	}
+	// the compaction percent magpie last wrote, kept apart from the
+	// user's own in the same way
+	pctKey := at.key("claude.compact_pct")
+	pctOurs := func() bool {
+		cur := env(claudeCompactPctEnv)
+		return cur != "" && cur == stashShared()[pctKey]
+	}
+	dropPct := func() error {
+		defer forget(pctKey)
+		if pctOurs() {
+			return edit.DelJSON(path, "env."+claudeCompactPctEnv)
+		}
+		return nil
+	}
+	// writePct has Claude Code compact at the percent of its window the
+	// user picked for it (settings.AgentCompactPcts), whatever the
+	// window: magpie's, the user's own autoCompactWindow, or the model's
+	// whole one. None picked, Claude Code compacts where it does itself.
+	writePct := func() error {
+		if env(claudeCompactPctEnv) != "" && !pctOurs() {
+			forget(pctKey)
+			return nil
+		}
+		p := settings.Load().CompactPercent("claude")
+		if p == 0 || p == 100 {
+			return dropPct()
+		}
+		v := strconv.Itoa(p)
+		stash(map[string]string{pctKey: v})
+		if env(claudeCompactPctEnv) == v {
+			return nil
+		}
+		return edit.SetJSON(path, edit.KV{Path: "env." + claudeCompactPctEnv, Value: v})
+	}
 	// budgeted is set by writeWindow, which runs before writeCompact,
 	// while each model has its own window under modelSettings (claudePlan):
 	// the variable would take precedence over them, so it goes
@@ -1131,7 +1212,7 @@ func claudeIn(at place) *Agent {
 		if n == 0 {
 			return dropCompact()
 		}
-		// Claude Code takes the variable as 1000000 at most
+		// Claude Code takes a positive variable within 100000 to 1000000
 		// (claudeCompactCap), and so it is written
 		w := strconv.Itoa(claudeCompactCap(n))
 		stash(map[string]string{compactKey: w})
@@ -1195,14 +1276,17 @@ func claudeIn(at place) *Agent {
 		}
 		replace := provider.OwnModelsHidden("claude") || claudeNarrowed() && !ownOption()
 		// With the lineup replaced, each tier a model is on gets a row of
-		// its own, its model the tier's word, as the lineup's tier rows
+		// its own too, its model the tier's word, as the lineup's tier rows
 		// are: without one, "sonnet" named no row, and an app that runs
 		// Claude Code with "sonnet" and matches it against /model's rows by
 		// name (claude-agent-acp's resolveModelPreference, AWS Quick) took
 		// "Claude Sonnet 5.5", the real Claude model, while the user had
-		// put Sonnet on DeepSeek in magpie (LBaoheng24070 on X). The row
-		// stands for the tier's model, whose own row goes, as Claude Code
-		// leaves out a row naming a tier's model beside its lineup.
+		// put Sonnet on DeepSeek in magpie (LBaoheng24070 on X). The
+		// tier's model keeps its own row, by its id, for an app that
+		// lists the models by id (T3 Code: the model was in its list
+		// nowhere, #8378), and the tier rows come after the models', each
+		// named for its tier, so three tiers on one model aren't three
+		// rows of one name.
 		var onTier, tierWords []string
 		for _, t := range claudeTiers {
 			v := env(tierEnv(t))
@@ -1210,7 +1294,6 @@ func claudeIn(at place) *Agent {
 				continue
 			}
 			if replace {
-				onTier = append(onTier, v)
 				tierWords = append(tierWords, t)
 			} else if _, e := tierAt(v); e != "" {
 				onTier = append(onTier, v)
@@ -1243,22 +1326,22 @@ func claudeIn(at place) *Agent {
 		sameAs := func(v string, o Option) bool {
 			return claudeSameModel(v, o.Value) || claudeSameModel(v, spell(o.Value))
 		}
-		via := viaMagpieShared("claude", "")
-		// a tier's row is named as its model's would be, the tier first
-		for _, t := range tierWords {
-			v := env(tierEnv(t))
-			label, note := v, "via magpie"
-			if i := slices.IndexFunc(via, func(o Option) bool { return sameAs(v, o) }); i >= 0 {
-				label, note = named(via[i])
-			}
-			rows = append(rows, map[string]any{"model": t, "label": label, "description": strings.ToUpper(t[:1]) + t[1:] + " · " + note})
-		}
+		via := viaMagpieShared(at.list("claude"), "")
 		for _, o := range via {
 			if slices.ContainsFunc(onTier, func(v string) bool { return sameAs(v, o) }) {
 				continue
 			}
 			label, note := named(o)
 			rows = append(rows, map[string]any{"model": spell(mark1M(o.Value)), "label": label, "description": note})
+		}
+		// a tier's row is named as its model's would be, with the tier
+		for _, t := range tierWords {
+			v := env(tierEnv(t))
+			label, note := v, "via magpie"
+			if i := slices.IndexFunc(via, func(o Option) bool { return sameAs(v, o) }); i >= 0 {
+				label, note = named(via[i])
+			}
+			rows = append(rows, map[string]any{"model": t, "label": label + " (" + strings.ToUpper(t[:1]) + t[1:] + ")", "description": note})
 		}
 		if len(rows) == 0 {
 			return dropPicker()
@@ -1288,7 +1371,7 @@ func claudeIn(at place) *Agent {
 		}
 		mark1M := claude1M()
 		var refs []string
-		for _, o := range viaMagpieShared("claude", "") {
+		for _, o := range viaMagpieShared(at.list("claude"), "") {
 			refs = append(refs, mark1M(o.Value))
 		}
 		return refs
@@ -1787,6 +1870,9 @@ func claudeIn(at place) *Agent {
 		if err := dropCompact(); err != nil {
 			return "", err
 		}
+		if err := dropPct(); err != nil {
+			return "", err
+		}
 		// the window and capabilities stay as Claude Desktop's Code tab
 		// needs them while Desktop is on magpie (#1458)
 		if err := desktopOnly(); err != nil {
@@ -1917,7 +2003,7 @@ func claudeIn(at place) *Agent {
 			// has gone through (#4258): the model the user had is given up
 			// for Claude Code's own default here, and the endpoint and token
 			// unroute put back are already out of the stash
-			forget(at.key("claude.model"), at.key("claude.base_url"), at.key("claude.auth_token"), mainKey, wroteAt, aboutKey)
+			forget(at.key("claude.model"), at.key("claude.base_url"), at.key("claude.auth_token"), mainKey, mainWordKey, wroteAt, aboutKey)
 			for _, k := range claudeOwnEnv {
 				forget(at.key("claude.env." + k))
 			}
@@ -2022,20 +2108,27 @@ func claudeIn(at place) *Agent {
 		return nil
 	}
 
-	// mainWord is the main model as settings.json's "model" says it. A
-	// Claude Code that doesn't go through magpie but reads this file
-	// anyway — Claude Desktop's Code tab on the user's own subscription
-	// drops the env, the gateway's address and the tiers with it, and still
-	// takes "model" — would send a provider-prefixed id to Anthropic, which
-	// refuses it (iryan_sun on X: WebFetch failed everywhere). So on this
-	// computer's own file the model is said as the alias of a tier that
+	// mainWord is the main model as settings.json's "model" says it: its
+	// id, which /model, Claude Code and every app that starts it (T3 Code,
+	// Orca, claude-agent-acp) read as the model it is (#8378: an alias
+	// there took the model's own row out of their lists).
+	//
+	// Claude Desktop's Code tab on the user's own subscription reads this
+	// file too, and drops its env, the gateway's address and the tiers
+	// with it, but still takes "model": a provider-prefixed id went to
+	// Anthropic, which refused it (iryan_sun on X: WebFetch failed
+	// everywhere). So while Desktop has fetched its Code tab's Claude Code
+	// in its own mode and is not on magpie (desktopCodeOwn), a model
+	// Anthropic doesn't know by its id is said as the alias of a tier that
 	// carries it: magpie's env gives the alias magpie's model, and
-	// Anthropic's own tier is what it means anywhere else. A model on no
-	// tier, another machine's Claude Code (a distro's file, which Desktop
-	// doesn't read) and the claude-magpie launch file keep the id.
+	// Anthropic's own tier is what it means in Desktop. A Claude model of
+	// Claude Code's own subscription is spelled Anthropic's bare id there
+	// (spell), which Desktop sends as it is, so it keeps the id. A model
+	// on no tier, another machine's Claude Code (a distro's file, which
+	// Desktop doesn't read) and the claude-magpie launch file keep the id.
 	mainWord := func(main string, tiers map[string]string) string {
 		id := spell(main)
-		if at.id != "" {
+		if at.id != "" || anthropicID(id) || !desktopCodeOwn(at.home) {
 			return id
 		}
 		for _, t := range []string{"sonnet", "opus", "haiku", "fable"} {
@@ -2047,6 +2140,16 @@ func claudeIn(at place) *Agent {
 			}
 		}
 		return id
+	}
+	// wroteWord says "model" is the word magpie wrote for its main model:
+	// the one it stashed, or, written before the stash had one, the alias
+	// of the main model it last wrote (wroteAlias)
+	wroteWord := func() bool {
+		cur := jsonGet(path, "model")()
+		if w := stashShared()[mainWordKey]; w != "" {
+			return cur == w
+		}
+		return wroteAlias()
 	}
 
 	// writeTiers routes Claude Code through the gateway with main as its
@@ -2092,11 +2195,12 @@ func claudeIn(at place) *Agent {
 		if v, _ := edit.GetJSON(path, "env.ANTHROPIC_AUTH_TOKEN"); v != tok && keyHolds(v, tok) && !access.Default(v) {
 			tok = v
 		}
+		word := mainWord(main, tiers)
 		kvs := []edit.KV{
 			{Path: "env.ANTHROPIC_BASE_URL", Value: gw},
 			{Path: "env.ANTHROPIC_AUTH_TOKEN", Value: tok},
 			{Path: "env.ANTHROPIC_SMALL_FAST_MODEL", Value: spell(tiers["haiku"])},
-			{Path: "model", Value: mainWord(main, tiers)},
+			{Path: "model", Value: word},
 		}
 		// a tier on no model is left out, for Claude Code's own (fable on
 		// a Claude model, follow)
@@ -2118,7 +2222,7 @@ func claudeIn(at place) *Agent {
 		} else if err := edit.DelJSON(path, "env.CLAUDE_CODE_SUBAGENT_MODEL"); err != nil {
 			return err
 		}
-		stash(map[string]string{mainKey: main, wroteAt: gw})
+		stash(map[string]string{mainKey: main, mainWordKey: word, wroteAt: gw})
 		// the new model's window replaces the old one's, when magpie knows
 		// it; one the user set is theirs
 		if err := writeWindow(main, tiers); err != nil {
@@ -2151,6 +2255,9 @@ func claudeIn(at place) *Agent {
 		}
 		onboard()
 		if err := writeCompact(); err != nil {
+			return err
+		}
+		if err := writePct(); err != nil {
 			return err
 		}
 		if err := writePicker(); err != nil {
@@ -2620,7 +2727,8 @@ func claudeIn(at place) *Agent {
 		ID: "claude", Name: "Claude Code", Icon: "claudecode-color", Aliases: []string{"cc", "claude-code"},
 		UA:  []string{"claude-cli", "claude-code"},
 		Bin: "claude", Dir: filepath.Dir(path), Path: path, signIn: ".credentials.json",
-		claudeSettings: &ClaudeSettings{path: path, distro: at.wsl},
+		synced: claudeSynced, syncedKeys: claudeSyncedKeys,
+		claudeSettings: &ClaudeSettings{path: path, distro: at.wsl, id: at.id},
 		Fields:         fields,
 		ModelAliases:   claudeAliases,
 		Telemetry:      claudeTelemetry(at, path),
@@ -2636,7 +2744,7 @@ func claudeIn(at place) *Agent {
 			// the model stays stashed until the write below has put it back
 			// or given it up (#4258); the endpoint and token unroute put
 			// back are already out of the stash
-			forget(at.key("claude.base_url"), at.key("claude.auth_token"), mainKey, wroteAt, aboutKey)
+			forget(at.key("claude.base_url"), at.key("claude.auth_token"), mainKey, mainWordKey, wroteAt, aboutKey)
 			for _, k := range claudeOwnEnv {
 				forget(at.key("claude.env." + k))
 			}
@@ -2707,14 +2815,20 @@ func claudeIn(at place) *Agent {
 			}) {
 				return writeTiers(curTiers())
 			}
-			// the model an older magpie wrote as an id of magpie's goes in
-			// as the alias of its tier (mainWord)
+			// the model as mainWord says it now, should Desktop's Code tab
+			// have come or gone: an id of magpie's goes in as the alias of
+			// its tier while Desktop asks for one, and the alias magpie
+			// wrote goes back to the id when it doesn't, as every older
+			// magpie's alias does (#8378). A model the user set is theirs.
 			if m, ts := curTiers(); m != "" {
 				word, cur := mainWord(m, ts), jsonGet(path, "model")()
 				if cur != word && word != spell(m) {
 					if r, _ := tierAt(claudeReadOwn(cur)); isMagpie(strings.TrimSuffix(r, "[1m]")) {
 						return writeTiers(m, ts)
 					}
+				}
+				if cur != word && word == spell(m) && wroteWord() {
+					return writeTiers(m, ts)
 				}
 			}
 			models := []string{mainModel()}
@@ -2729,6 +2843,9 @@ func claudeIn(at place) *Agent {
 				return err
 			}
 			if err := writeCompact(); err != nil {
+				return err
+			}
+			if err := writePct(); err != nil {
 				return err
 			}
 			if err := writePicker(); err != nil {
@@ -3222,6 +3339,13 @@ func claudeOutput(models ...string) int {
 	return n
 }
 
+// anthropicID says Anthropic's API knows the model by the id as it is: a
+// bare claude-… (provider.ClaudeBare), not a provider's "a/claude-…".
+func anthropicID(id string) bool {
+	id = strings.TrimSuffix(id, "[1m]")
+	return strings.HasPrefix(id, "claude-") && !strings.Contains(id, "/")
+}
+
 // claudeManaged is where an administrator's Claude Code settings live; a var
 // so tests can point it elsewhere.
 var claudeManaged = func() string {
@@ -3415,7 +3539,11 @@ func claudeAsk(at place, path, u string) {
 func claudeMain(path string) string {
 	env := func(k string) string { v, _ := edit.GetJSON(path, "env."+k); return v }
 	m, _ := edit.GetJSON(path, "model")
-	if t := strings.TrimSuffix(m, "[1m]"); contains(claudeTiers, t) {
+	t := strings.TrimSuffix(m, "[1m]")
+	if !contains(claudeTiers, t) {
+		t = claudeVersionedTierAlias(t)
+	}
+	if t != "" {
 		m = env(tierEnv(t))
 	}
 	if m == "" {
@@ -3426,6 +3554,19 @@ func claudeMain(path string) string {
 	}
 	m, _ = tierAt(claudeReadOwn(m))
 	return m
+}
+
+// Claude Code 2.1.316 migrates tier aliases to dated model names once. Only
+// those exact family/version/date spellings still name their tier in magpie.
+var claudeVersionedTierAliasRE = lazyre.New(`^(opus|sonnet|haiku|fable)-[0-9]+(?:-[0-9]+)?-[0-9]{8}$`)
+
+func claudeVersionedTierAlias(model string) string {
+	model = strings.TrimSuffix(model, "[1m]")
+	m := claudeVersionedTierAliasRE.FindStringSubmatch(strings.ToLower(model))
+	if len(m) != 2 {
+		return ""
+	}
+	return m[1]
 }
 
 // claudeReadOwn is a model as settings.json says it, read as magpie serves

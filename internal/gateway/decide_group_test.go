@@ -75,7 +75,7 @@ func TestSystemOneDecisionGroupFailsOver(t *testing.T) {
 	for _, p := range []provider.Provider{
 		// a decision provider alone, two keys: each one a try of its own
 		{ID: "ja", Name: "JA", Key: "ka1", Keys: []provider.KeyAccount{{Key: "ka2"}}, Decide: a.URL + "/v1"},
-		{ID: "jb", Name: "JB", Key: "kb", Decide: b.URL + "/v1"},
+		{ID: "jb", Name: "JB", Key: "kb", Keys: []provider.KeyAccount{{ID: provider.KeyID("kb"), Key: "kb"}}, Decide: b.URL + "/v1"},
 	} {
 		if err := provider.Save(p); err != nil {
 			t.Fatal(err)
@@ -115,7 +115,7 @@ func TestSystemOneDecisionGroupFailsOver(t *testing.T) {
 			t.Errorf("try %d: %+v, want %d, a rest when it failed", i, try, want)
 		}
 	}
-	if len(r.Usage) != 1 || r.Usage[0].Provider != "jb" {
+	if len(r.Usage) != 1 || r.Usage[0].Provider != "jb" || r.Usage[0].PricingRecord(time.Time{}).ProviderKeyID != provider.KeyID("kb") {
 		t.Fatalf("usage %+v", r.Usage)
 	}
 	// the two that failed rest: by the group's name, the one that answered

@@ -126,7 +126,9 @@ func plainForbidden(c candidate, status int, body []byte) bool {
 // provider's 128 503s, "AIError AI服务异常" word for word, were one
 // agent's request with an empty tool schema, and each walked every
 // account into backoff). forbiddenAlike tells them apart: the same words
-// from two accounts, while the provider answers other requests.
+// from two accounts, while the provider answers other requests. A request
+// that got no reply at all (unansweredWords) isn't one: its words are Go's
+// about the connection, the same from every account whatever went wrong.
 func plainUnavailable(c candidate, status int, body []byte) bool {
 	switch carriedStatus(status, body) {
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable:
@@ -135,8 +137,20 @@ func plainUnavailable(c candidate, status int, body []byte) bool {
 	}
 	return failureOf(c, status, body) == failOther && !vendorOverloaded(status, body) &&
 		!modelRefused(status, body) && !codexReset(status, body) && !protectionRefused(status, body) &&
-		!bodyHas(body, didNotStream) && refusalWords(status, body) != ""
+		!bodyHas(body, didNotStream) && !unansweredWords.Match(body) && refusalWords(status, body) != ""
 }
+
+// unansweredWords are the error Go's client gives a request that had no reply
+// at all, as magpie writes it in a 502 (`<provider>: Post "<url>": EOF`):
+// the connection closed or reset before a byte of a reply, or wasn't
+// made. Two accounts' read word for word alike, the URL being the
+// provider's, but say nothing of the request: two ChatGPT accounts'
+// "Codex: Post …/backend-api/codex/responses: EOF" were taken for a 5xx
+// the request gets (sameRefusal), and a Cindy subagent's turn was told
+// the 502 after 1.7s, its last account not asked again after a moment
+// as for any other 502 that passes (Zanghaihuase6m on X). The quote may
+// come escaped, in the JSON of the error.
+var unansweredWords = lazyre.New(`\b(?:Post|Get|Put|Patch|Delete|Head) \\?"[a-z][a-z0-9+.-]*://[^"\s]*\\?": `)
 
 // idRun is a run in an error's words that differs from one try to the
 // next: a request or trace id, a timestamp.
@@ -599,6 +613,12 @@ func failure(status int, body []byte) string {
 	// the words are matched decoded, too
 	body = wordsOf(body)
 	switch {
+	case bodyHas(body, claudeTUIErrLead):
+		// magpie's own error for Claude Code's interactive mode refusing
+		// or failing to start: its quoted TUI screen can mention a usage
+		// limit (such as the cold-resume dialog's "5-hour usage limit"),
+		// which is not an account out of quota, credit, or rate-limited
+		return failOther
 	case cutWords.Match(body):
 		// a plugin ended the turn on purpose: its upstream's stream died
 		// mid-call, and the call it was reading isn't the answer
@@ -745,11 +765,13 @@ func grokBalanceOut(p provider.Provider, status int, body []byte) bool {
 // restrictedSaid says an error is one magpie already put in words as an
 // account its vendor restricted: WorkBuddy's 11140 as the built-in
 // translates it, or as the plugin does, both ending in
-// provider.WBRestrictedHint, and ZCode's Start Plan 3012 as the ZCode
-// plugin puts it (provider.ZCodeRestrictedHint, plugins#348). magpie's own
-// words, which no vendor says, so they are read whoever answered.
+// provider.WBRestrictedHint, ZCode's Start Plan 3012 as the ZCode
+// plugin puts it (provider.ZCodeRestrictedHint, plugins#348), and GitHub
+// turning a Copilot account away under its terms (provider.CopilotToSHint,
+// yidasanqian on X). magpie's own words, which no vendor says, so they
+// are read whoever answered.
 func restrictedSaid(status int, body []byte) bool {
-	return status >= 400 && (bodyHas(body, provider.WBRestrictedHint) || bodyHas(body, provider.ZCodeRestrictedHint))
+	return status >= 400 && (bodyHas(body, provider.WBRestrictedHint) || bodyHas(body, provider.ZCodeRestrictedHint) || bodyHas(body, provider.CopilotToSHint))
 }
 
 // restrictedRefused says p's vendor restricted the account: magpie's words
@@ -855,6 +877,58 @@ func isWorkBuddy(p provider.Provider) bool {
 	return id == "workbuddy" || id == provider.WorkBuddyAIID
 }
 
+// wbModelStateCode is WorkBuddy's 400 "Invalid request parameters".
+// WorkBuddy's own error-code list puts it with 14003 and 1001 as "多与模型
+// 侧状态有关" (mostly about the model's state) and says to switch models
+// first ("优先切换模型重试", workbuddy.ai/docs/zh/workbuddy/
+// From-Beginner-to-Expert-Guide/FAQ, 常见错误码说明).
+const wbModelStateCode = 11133
+
+// wbModelState says p, a WorkBuddy account (isWorkBuddy), answered 400 with
+// code 11133 (wbModelStateCode), in any envelope WorkBuddy or its plugin
+// sends it: the top-level code, data's, error's, or error's internal_code.
+// It ended a group at that member with four left, while the same model had
+// answered the same session five minutes before (#8096, aEgoist). The
+// group's next member is asked, as after any failure another member may
+// answer (holdWriter.failed), and nobody rests (restAfterMarked): it is the
+// model's moment, not the account's. Another vendor's 400 with the same
+// code or words is its own, and still ends the route.
+func wbModelState(p provider.Provider, status int, body []byte) bool {
+	if status != http.StatusBadRequest || !isWorkBuddy(p) {
+		return false
+	}
+	var v map[string]any
+	if json.Unmarshal(body, &v) != nil {
+		return false
+	}
+	codes := []any{v["code"]}
+	for _, k := range []string{"data", "error"} {
+		if in, ok := v[k].(map[string]any); ok {
+			codes = append(codes, in["code"], in["internal_code"])
+		}
+	}
+	for _, c := range codes {
+		switch c := c.(type) {
+		case float64:
+			if c == wbModelStateCode {
+				return true
+			}
+		case string:
+			if strings.TrimSpace(c) == strconv.Itoa(wbModelStateCode) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// modelMoment is the rest of a failure that is the model's moment, not the
+// account's (WorkBuddy's 400 11133, wbModelState, #8096): the account is
+// as good as it was, so none is set aside and the failure counts nowhere.
+func modelMoment(why string, status int, now time.Time) Rest {
+	return Rest{Why: why, Status: status, By: "off", Until: now}
+}
+
 // openRouterSharedPool says an OpenRouter free model was refused by the
 // provider's shared pool, rather than by OpenRouter's account-wide free tier.
 func openRouterSharedPool(body []byte) bool {
@@ -881,7 +955,9 @@ type Rest struct {
 	// or is rate limited again as soon as it is back), "restricted" (the
 	// vendor restricted the account: two hours, or until lifted by hand),
 	// "off" (no rest: its provider is set not to rest after an unknown
-	// failure, provider.RestCapOff), "suspended" (an Azure key that
+	// failure, provider.RestCapOff), "once" (no rest: an account a
+	// provider keeps at once failed a 5xx the first time in a row, its
+	// failure counted; keepAtOnce), "suspended" (an Azure key that
 	// answered before refused 401: a day, or until its probe answers).
 	By       string `json:"by"`
 	Failures int    `json:"failures,omitempty"` // in a row, for a backoff
@@ -1255,21 +1331,33 @@ func restrictedHeld(c candidate) (int, string, bool) {
 
 // resetsIn is how long until a used-up ChatGPT account is back, as its
 // refusal says: {"error":{"type":"usage_limit_reached","resets_at":<unix>,
-// "resets_in_seconds":<n>}}. Zero when it doesn't say.
+// "resets_in_seconds":<n>}}. A stream's error frame is kept as its error
+// object alone (holdWriter.errBody), so the same members on the body
+// itself count too: doubao-work ends a stream begun with reasoning with
+// {"error":{"status":429,"resets_at":<the 1st of next month>}}, and read
+// only under "error" that rest was the 15 minutes guessed for no word of
+// a reset (aaron0x10 on X). Zero when it doesn't say.
 func resetsIn(body []byte, now time.Time) time.Duration {
+	type said struct {
+		At int64 `json:"resets_at"`
+		In int64 `json:"resets_in_seconds"`
+	}
 	var e struct {
-		Error struct {
-			At int64 `json:"resets_at"`
-			In int64 `json:"resets_in_seconds"`
-		} `json:"error"`
+		Error said `json:"error"`
+		said
 	}
 	if json.Unmarshal(body, &e) != nil {
 		return 0
 	}
-	if t := time.Unix(e.Error.At, 0); e.Error.At > 0 && t.After(now) {
-		return t.Sub(now)
+	for _, s := range []said{e.Error, e.said} {
+		if t := time.Unix(s.At, 0); s.At > 0 && t.After(now) {
+			return t.Sub(now)
+		}
+		if s.In > 0 {
+			return time.Duration(s.In) * time.Second
+		}
 	}
-	return time.Duration(max(e.Error.In, 0)) * time.Second
+	return 0
 }
 
 // resetsAt is how long until a used-up subscription is back, as its
@@ -1569,6 +1657,11 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	now := time.Now()
 	d := fallbackCooldown
 	why := failureOf(c, status, body)
+	if imageSizeLimitRefused(status, body) {
+		// The provider is fine for smaller images; only this request's image
+		// exceeds its limit, so a group may try a sibling without cooling it.
+		return Rest{Why: why, Status: status, By: "off", Until: now}
+	}
 	if why == failOther && azureSuspended(c, status) {
 		// an Azure key that answered before, refused 401: its
 		// subscription disabled for its credit spent, back when Azure
@@ -1579,6 +1672,11 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 		// a plugin ended the turn on purpose, its upstream's stream having
 		// died mid-call (plugins#38): the account is as good as it was, the
 		// request is asked again, and no rest and no failure counted (#2873)
+		return Rest{Why: why, Status: status, By: "off", Until: now}
+	}
+	if c.off {
+		// an account or key turned off, pinned (pinOff): routing leaves it
+		// out as it is, and a rest would stand over it once it is on
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
 	if c.p.PassesErrors() {
@@ -1593,7 +1691,7 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 		// as soon as the switch is off
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
-	if offlineFailure(c, status, body) {
+	if s.offlineFailure(c, status, body) {
 		// this computer had no network: the provider is as good as it
 		// was, and is asked again once the network is back (offline.go)
 		return Rest{Why: failOffline, Status: status, By: "off", Until: now}
@@ -1637,6 +1735,9 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 		// group that moved from Vertex AI to AI Studio was refused on every
 		// account alike (mimi001234); none is set aside
 		return Rest{Why: why, Status: status, By: "off", Until: now}
+	}
+	if wbModelState(c.p, status, body) {
+		return modelMoment(why, status, now)
 	}
 	if status == http.StatusBadGateway && bodyHas(body, openCodeBare) {
 		// OpenCode's bare 400 (openCodeBareRefusal, #3740) is about the
@@ -1925,6 +2026,26 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 			// 71% left with it). A window of the whole account full
 			// rests the account, as before
 			windowModel = c.pooled(now)
+		}
+		if r.By == "backoff" && status >= http.StatusInternalServerError && c.reserve == 0 && c.p.AtOnce() > 0 {
+			// one of the accounts a provider keeps at once (keepAtOnce)
+			// failed with a 5xx that says nothing of it, as a gateway
+			// page between the vendor and its servers does: once is
+			// counted and not rested. A rest hands its seat to a reserve
+			// for the whole rest, and every request, the conversations
+			// on it, new ones and its subagents went to the reserve and
+			// spent its allowance (NiroD721 on X: one 502 on a Codex
+			// subagent's request, accounts at once 1). The request goes
+			// on to the reserve all the same; the next one asks it
+			// first, and a second failure in a row rests it from a
+			// minute, as the ladder does
+			if n == 1 {
+				// Key, for unforbid to take the count back when an alike
+				// failure on a mate says the request was at fault
+				r.By, r.Until, r.Failures, r.Key = "once", now, n, c.restKey()
+				return r
+			}
+			d = min(fallbackCooldown<<min(n-2, 10), c.p.RestCapOr(longestRetry))
 		}
 	}
 	// an account is kept by the agent its usage is asked of: a plugin's
@@ -2280,7 +2401,7 @@ func remoteModelRest(c candidate, why string, header http.Header) bool {
 // rest after a failure that says nothing of why (RestCapOff) isn't
 // rested, nor its slow starts counted.
 func restSlow(c candidate, now time.Time) (Rest, bool) {
-	if c.p.NoFailRest() {
+	if c.p.NoFailRest() || c.off {
 		return Rest{}, false
 	}
 	id := c.restID()
@@ -2709,7 +2830,8 @@ type weighing struct {
 
 	// expires is when each free seat's quota is first lost (routes.Expires),
 	// by rest key: filled only when the routing weighs by plan
-	// (routes.Strategy.ByPlan, Free quota by expiry)
+	// (routes.Strategy.ByPlan, Free quota by expiry), a paid seat's too
+	// when it weighs by price as well (Free, then cheapest)
 	expires map[string]time.Time
 
 	// speed is each seat's speed lately, by restID (a group's heads can
@@ -2973,7 +3095,9 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 			if seats[i].FreePlan {
 				wg.free[c.rest] = true
 			}
-			if wg.free[c.rest] {
+			// and a paid one's too where its price is weighed with it
+			// (Free, then cheapest: of two alike, the soonest lost first)
+			if wg.free[c.rest] || st.ByPrice {
 				if t := routes.Expires(seats[i]); !t.IsZero() {
 					wg.expires[c.rest] = t
 				}
@@ -3006,7 +3130,9 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 		}
 	}
 	if st.ByWindow {
-		// as roomy reads it: the provider's own, else the catalog's
+		// the window: the provider's own, else the catalog's (windowIn);
+		// roomy has already left out those that can't take the request
+		// at all (roomIn: a ChatGPT account takes up to its list's max)
 		served := sync.OnceValue(provider.Served)
 		wg.window = map[string]int{}
 		for i, c := range cs {

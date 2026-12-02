@@ -40,7 +40,6 @@ package gateway
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,9 +106,14 @@ func (s *Server) native(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusNotFound, fmt.Sprintf("magpie has no provider %q turned on", id))
 		return
 	}
-	p := *found
-	if !p.IsRemoteMagpie() && isArk(p) && nativeArkPath(r.Method, path) {
+	// on the account or key its agent is set to use (agentHeld)
+	p := nativeAgentAccount(r, *found)
+	if !p.IsRemoteMagpie() && arkMedia(p) && nativeArkPath(r.Method, path) {
 		s.nativeArk(w, r, p, call, fail)
+		return
+	}
+	if found.ServesNone() {
+		fail(http.StatusForbidden, fmt.Sprintf("%s is set to Select none, so it serves no chat model through the native route: use its Ark media paths where it has them, or /v1/images/generations and /v1/videos, which its media key may still serve", found.Name))
 		return
 	}
 	s.nativeAny(w, r, p, call, fail)
@@ -161,7 +165,7 @@ func (s *Server) nativeArk(w http.ResponseWriter, r *http.Request, p provider.Pr
 	w, done := restoring(w)
 	defer done()
 	ctx := s.metered(p.Via(r.Context()), p, "")
-	at := cmp.Or(strings.TrimRight(p.Base(provider.Responses), "/"), strings.TrimRight(p.Base(provider.Chat), "/")) + "/" + path
+	at := arkRoot(p) + "/" + path
 	if q := r.URL.RawQuery; q != "" {
 		at += "?" + q
 	}

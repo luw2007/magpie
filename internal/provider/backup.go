@@ -93,7 +93,7 @@ func RestoreConfiguration(ps []Provider, gs []Group, sources []UsageSource, pool
 // Mirror makes providers and groups exactly these, retaining the usage
 // configuration and any credentials omitted from the incoming configuration.
 // Which account an agent is kept signed in to (KeepLogin, KeepLoginAs,
-// SwitchOnly), whether its app is restarted to follow (RestartApp), and
+// SwitchOnly, AutoSwitch), whether its app is restarted to follow (RestartApp), and
 // whether a Remote magpie that is this magpie is used anyway (KeepSelf), is
 // this computer's own: one person signs in to a personal account at home and
 // a work account at the office, and sync set each computer to the other's
@@ -111,6 +111,7 @@ func mirror(ps []Provider, gs []Group, settingsHere bool) error {
 		return err
 	}
 	if settingsHere {
+		ps = slices.Clone(ps)
 		for i := range ps {
 			if j := slices.IndexFunc(f.Providers, func(h Provider) bool { return h.ID == ps[i].ID }); j >= 0 {
 				ps[i] = WithSettingsOf(ps[i], f.Providers[j])
@@ -195,10 +196,12 @@ func MirrorConfiguration(ps []Provider, gs []Group, sources []UsageSource, pools
 			h := here[i]
 			preserveBackupKeys(&p, h, keyed)
 			p.KeepLogin, p.KeepLoginAs, p.SwitchOnly, p.RestartApp = h.KeepLogin, h.KeepLoginAs, h.SwitchOnly, h.RestartApp
-			p.KeepSelf = h.KeepSelf
+			p.KeepSelf, p.AutoSwitch = h.KeepSelf, h.AutoSwitch
 		} else {
 			p.KeepLoginAs = "" // an account signed in on the other computer
 			p.KeepSelf = false // kept on the other computer, of a magpie that isn't this one
+			// agy's sign-in here is switched by itself only on a word given here
+			p.AutoSwitch = false
 		}
 		f.Providers = append(f.Providers, p)
 	}
@@ -207,11 +210,23 @@ func MirrorConfiguration(ps []Provider, gs []Group, sources []UsageSource, pools
 			f.Providers = append(f.Providers, h)
 		}
 	}
+	before := f.Groups
 	f.Groups = slices.DeleteFunc(slices.Clone(gs), func(g Group) bool { return g.ID == "" || g.ID != GroupSlug(g.ID) })
 	if err = validateBackupReferences(f); err != nil {
 		return err
 	}
-	return store(f)
+	if err := store(f); err != nil {
+		return err
+	}
+	// the groups the other computer doesn't have are gone here too
+	var gone []string
+	for _, g := range before {
+		if !g.Hidden && !slices.ContainsFunc(f.Groups, func(n Group) bool { return n.ID == g.ID && !n.Hidden }) {
+			gone = append(gone, g.ID)
+		}
+	}
+	groupsGone(gone)
+	return nil
 }
 
 // PreserveBackupKeys retains omitted credentials without changing key identities.
@@ -244,7 +259,10 @@ func preserveBackupKeys(p *Provider, h Provider, keyed bool) {
 		p.BalanceToken = h.BalanceToken
 	}
 	if sameAccount && p.AccessKeyID == "" && p.SecretAccessKey == "" {
-		p.AccessKeyID, p.SecretAccessKey = h.AccessKeyID, h.SecretAccessKey
+		p.AccessKeyID, p.SecretAccessKey, p.SessionToken = h.AccessKeyID, h.SecretAccessKey, h.SessionToken
+	}
+	if p.SessionToken == "" && p.AccessKeyID != "" && p.AccessKeyID == h.AccessKeyID && p.SecretAccessKey == h.SecretAccessKey {
+		p.SessionToken = h.SessionToken
 	}
 	if p.Key == "" && len(p.Keys) == 0 {
 		p.Keys = slices.Clone(h.Keys)
@@ -272,6 +290,17 @@ func preserveBackupKeys(p *Provider, h Provider, keyed bool) {
 			return strings.EqualFold(local.ID, k.ID) && local.Key == k.Key
 		}) {
 			retained[strings.ToLower(k.ID)] = true
+		}
+	}
+	if p.KeyBalanceAuth == nil && len(retained) > 0 {
+		auth := stableKeySettings(h.Keys, h.KeyBalanceAuth)
+		for id, a := range auth {
+			if retained[strings.ToLower(id)] {
+				if p.KeyBalanceAuth == nil {
+					p.KeyBalanceAuth = make(map[string]KeyBalanceAuth)
+				}
+				p.KeyBalanceAuth[id] = a
+			}
 		}
 	}
 	if len(retained) > 0 && len(h.KeyFingerprints) > 0 {
@@ -349,10 +378,16 @@ func validateBackupReferences(f file) error {
 // without keys, those whose names look like a key are left out, as a
 // provider's secret headers are. A plugin added from a file or folder is
 // this computer's alone, and a plugin's sign-ins (plugin-auth.json) stay
-// here, as a subscription's do.
-func Carried(keys bool) []plugin.Entry {
+// here, as a subscription's do. A list that can't be read is an error:
+// carried as none, a sync takes every plugin away on the other side, and
+// a backup put back has none to install.
+func Carried(keys bool) ([]plugin.Entry, error) {
+	l, err := plugin.LoadNow()
+	if err != nil {
+		return nil, err
+	}
 	var out []plugin.Entry
-	for _, e := range plugin.Load().Plugins {
+	for _, e := range l.Plugins {
 		if plugin.IsPath(e.Spec) {
 			continue
 		}
@@ -361,7 +396,7 @@ func Carried(keys bool) []plugin.Entry {
 		}
 		out = append(out, e)
 	}
-	return out
+	return out, nil
 }
 
 // withoutSecretOptions is opts without the values whose names look like a
@@ -419,11 +454,15 @@ func AddPlugins(ctx context.Context, es []plugin.Entry) (added []string, failed 
 		if err == nil && len(e.Options) > 0 {
 			err = plugin.SetOptions(got.Spec, e.Options)
 		}
+		// whether it updates by itself, as the user set it there
+		if err == nil && e.AutoUpdate != "" && !plugin.Pinned(got.Spec) {
+			err = plugin.SetAutoUpdate(got.Spec, e.AutoUpdate)
+		}
 		if err != nil {
 			if failed == nil {
 				failed = map[string]error{}
 			}
-			failed[e.Spec] = err
+			failed[plugin.WithoutUser(e.Spec)] = err
 			continue
 		}
 		added = append(added, e.Spec)

@@ -90,7 +90,7 @@ func (p Provider) AccountRefs() []string {
 
 // AccountRef is one of a provider's accounts or keys as a gateway key's
 // account list knows it (#905): ID what the list keeps — an account's
-// stable id, kept through renames, a key's fingerprint — User and Plan
+// stable id, kept through renames and key rotations — User and Plan
 // what it is shown as.
 type AccountRef struct {
 	ID   string
@@ -101,7 +101,7 @@ type AccountRef struct {
 
 // AccountIDs are the provider's accounts and keys as a gateway key's
 // account list knows them (#905): an account by its stable id, a key by
-// its fingerprint, with the name and plan each is shown by.
+// its stable id, with the name and plan each is shown by.
 func (p Provider) AccountIDs() []AccountRef {
 	var out []AccountRef
 	if p.Account == nil {
@@ -128,7 +128,7 @@ func (p Provider) AccountIDs() []AccountRef {
 // ResolveAccount is the entry "<provider>/<id>" an account list — a
 // gateway key's (#905), a routing group's — keeps for provider pid's
 // account or key ref: an account named by its stable id or the name it
-// is shown by, resolved to that id, a key by its fingerprint. It fails
+// is shown by, resolved to that id, a key by its stable identity. It fails
 // for a provider magpie doesn't have, or one with no such account or key.
 func ResolveAccount(pid, ref string) (string, error) {
 	p, err := Find(pid)
@@ -141,6 +141,9 @@ func ResolveAccount(pid, ref string) (string, error) {
 		}
 	}
 	if p.Account == nil {
+		if id, ok := p.accountRef(ref); ok {
+			return p.ID + "/" + id, nil
+		}
 		return "", fmt.Errorf("%s has no key %q", p.Name, ref)
 	}
 	return "", fmt.Errorf("%s has no account %q", p.Name, ref)
@@ -148,7 +151,7 @@ func ResolveAccount(pid, ref string) (string, error) {
 
 // AccountID is the stable id of p's account or key as a gateway key's
 // account list knows it (#905): the account's, kept through renames, or
-// a key's fingerprint.
+// a key's stable identity.
 func (p Provider) AccountID() string {
 	if a := p.Account; a != nil && a.User != "" {
 		agent := a.Agent
@@ -157,7 +160,7 @@ func (p Provider) AccountID() string {
 		}
 		return LoginID(agent, a.User)
 	}
-	return p.KeyID
+	return p.keyIdentity(p.Key)
 }
 
 // AccountNames maps every account and key a gateway key may name (#905),
@@ -185,9 +188,11 @@ func (a AccountRef) Shown(p Provider) string {
 
 // accountRef is the account or key of p that ref names: a signed-in
 // account by its name, else by the name the user gave it when that is one
-// account's and no other's email (AccountByName; #4532), a key by its
-// KeyID or its name, in any case. An account's own name goes first: the
-// GUI passes it, and a name given to another account never takes it.
+// account's and no other's email (AccountByName; #4532), else by its
+// stable id (AccountIDs, which the CLI lists beside a plugin's accounts:
+// "API key …57c6" is hard to type; #8143), a key by its KeyID or its
+// name, in any case. An account's own name goes first: the GUI passes it,
+// and a name given to another account never takes it.
 func (p Provider) accountRef(ref string) (string, bool) {
 	ref = strings.TrimSpace(ref)
 	for _, r := range p.AccountRefs() {
@@ -199,6 +204,11 @@ func (p Provider) accountRef(ref string) (string, bool) {
 		if u, err := AccountByName(p.ID, p.AccountRefs(), ref); err == nil && u != "" {
 			return u, true
 		}
+		for _, a := range p.AccountIDs() {
+			if strings.EqualFold(a.ID, ref) {
+				return a.User, true
+			}
+		}
 	}
 	if p.Account == nil {
 		for _, k := range p.KeyList() {
@@ -207,8 +217,8 @@ func (p Provider) accountRef(ref string) (string, bool) {
 			}
 		}
 		for _, k := range p.Keys {
-			if strings.EqualFold(keyID(k.Key), ref) {
-				return k.ID, true
+			if k.Key != "" && strings.EqualFold(keyID(k.Key), ref) {
+				return p.keyIdentity(k.Key), true
 			}
 		}
 	}
@@ -282,10 +292,10 @@ func SetModels(id string, models []string) error {
 		return err
 	}
 	ms := normalModels(models)
-	if slices.Equal(ms, normalModels(p.Models)) && !p.ServesNone() && !p.BestInFamily {
+	if slices.Equal(ms, normalModels(p.Models)) && !p.ServesNone() && !p.BestInFamily && !p.FreeOnly {
 		return nil
 	}
-	p.Models, p.NoModels, p.BestInFamily = ms, false, false
+	p.Models, p.NoModels, p.BestInFamily, p.FreeOnly = ms, false, false, false
 	return Save(*p)
 }
 

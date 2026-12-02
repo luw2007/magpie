@@ -17,31 +17,69 @@ import (
 	"strings"
 )
 
+// keyRateStableRef resolves a key-rate reference to the canonical key ID.
+// Persisted rate maps use stable IDs; fingerprints remain accepted for
+// historical usage and for unsaved providers.
+func (p Provider) keyRateStableRef(ref string) string {
+	raw := strings.TrimSpace(ref)
+	lower := strings.ToLower(raw)
+	if lower == "" {
+		return ""
+	}
+	if id, ok := p.KeyFingerprints[lower]; ok && id != "" {
+		lower = strings.ToLower(id)
+	}
+	for _, k := range p.Keys {
+		if k.ID != "" && strings.EqualFold(k.ID, lower) {
+			return strings.ToLower(k.ID)
+		}
+		if k.ID != "" && k.Name != "" && strings.EqualFold(k.Name, raw) {
+			return strings.ToLower(k.ID)
+		}
+		if k.Key != "" && (k.Key == raw || keyID(k.Key) == lower) {
+			if k.ID != "" {
+				return strings.ToLower(k.ID)
+			}
+			return keyID(k.Key)
+		}
+	}
+	if p.KeyID != "" && strings.EqualFold(p.KeyID, lower) {
+		return strings.ToLower(p.KeyID)
+	}
+	if p.Key != "" && (p.Key == raw || keyID(p.Key) == lower) {
+		return strings.ToLower(p.keyIdentity(p.Key))
+	}
+	return lower
+}
+
 // KeyPriceRate is the price rate the key ref bills at: its own when the
 // user gave it one, else its relay's read group rate times TopUpRate,
 // else the provider's (0: the price as listed). own says the user set it.
 func (p Provider) KeyPriceRate(ref string) (rate float64, own bool) {
-	ref = strings.ToLower(ref)
-	if r, ok := p.KeyPriceRates[ref]; ok && r > 0 {
-		return r, true
-	}
-	// Historical usage may identify a rotated key by its old fingerprint.
-	if id, ok := p.KeyFingerprints[ref]; ok {
-		if r, ok := p.KeyPriceRates[strings.ToLower(id)]; ok && r > 0 {
-			return r, true
+	refRaw := strings.TrimSpace(ref)
+	raw := strings.ToLower(refRaw)
+	if raw == "" {
+		if r, ok := p.readKeyPriceRate(refRaw); ok {
+			return r, false
 		}
-		ref = strings.ToLower(id)
+		return p.PriceRate, false
 	}
-	// Usage may also identify a key by its current fingerprint.
-	for _, k := range p.Keys {
-		if k.Key != "" && ref == keyID(k.Key) {
-			if r, ok := p.KeyPriceRates[strings.ToLower(k.ID)]; ok && r > 0 {
+	if len(p.KeyPriceRates) > 0 {
+		_, blocked := p.KeyFingerprints[raw]
+		if id, mapped := p.KeyFingerprints[raw]; mapped && id != "" {
+			blocked = false
+		}
+		if !blocked {
+			if r, ok := p.KeyPriceRates[raw]; ok && r > 0 {
 				return r, true
 			}
-			break
+		}
+		stable := p.keyRateStableRef(refRaw)
+		if r, ok := p.KeyPriceRates[stable]; ok && r > 0 {
+			return r, true
 		}
 	}
-	if r, ok := p.readKeyPriceRate(ref); ok {
+	if r, ok := p.readKeyPriceRate(refRaw); ok {
 		return r, false
 	}
 	return p.PriceRate, false
@@ -58,7 +96,7 @@ func (p Provider) readKeyPriceRate(keyID string) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	return math.Round(g*p.TopUpRate*p.KeyRateFactor(keyID)*1e6) / 1e6, true
+	return math.Round(g*p.TopUpRate*p.KeyRateFactor(p.keyRateStableRef(keyID))*1e6) / 1e6, true
 }
 
 // KeyRateFactor is what the key keyID's read rate is multiplied by
@@ -66,12 +104,25 @@ func (p Provider) readKeyPriceRate(keyID string) (float64, bool) {
 // prompt costs a third of one that caches 60%, at the same group rate): the
 // one the user gave it, else 1. It never changes a rate the user typed.
 func (p Provider) KeyRateFactor(keyID string) float64 {
-	if p.Account == nil {
-		if ref, ok := p.accountRef(keyID); ok {
-			keyID = ref
+	if len(p.KeyRateFactors) == 0 {
+		return 1
+	}
+	refRaw := strings.TrimSpace(keyID)
+	raw := strings.ToLower(refRaw)
+	if raw == "" {
+		return 1
+	}
+	_, blocked := p.KeyFingerprints[raw]
+	if id, mapped := p.KeyFingerprints[raw]; mapped && id != "" {
+		blocked = false
+	}
+	if !blocked {
+		if f, ok := p.KeyRateFactors[raw]; ok && KeyRateFactorOK(f) == "" {
+			return f
 		}
 	}
-	if f, ok := p.KeyRateFactors[strings.ToLower(keyID)]; ok && KeyRateFactorOK(f) == "" {
+	stable := p.keyRateStableRef(refRaw)
+	if f, ok := p.KeyRateFactors[stable]; ok && KeyRateFactorOK(f) == "" {
 		return f
 	}
 	return 1

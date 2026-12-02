@@ -461,11 +461,13 @@ func TestKeyTakesUsageCap(t *testing.T) {
 	if err := SetAccountCap("go", "A", 99); err != nil {
 		t.Fatal(err)
 	}
-	a := keyID("go-a")
+	p, _ := Find("go")
+	a, _ := p.accountRef("A")
+	b, _ := p.accountRef("B")
 	if c := AccountCapsOf("go", a); c.All != 99 {
 		t.Fatalf("A's cap: %+v", c)
 	}
-	if c := AccountCapsOf("go", keyID("go-b")); c.Holds() {
+	if c := AccountCapsOf("go", b); c.Holds() {
 		t.Fatalf("B follows no cap: %+v", c)
 	}
 	if err := SetWindowCap("go", "A", "5 hours", 50); err != nil {
@@ -481,11 +483,11 @@ func TestKeyTakesUsageCap(t *testing.T) {
 		t.Fatalf("A's caps after its key was replaced: %+v", c)
 	}
 	// 0 lifts it
-	p, _ := Find("go")
+	p, _ = Find("go")
 	if err := SetAccountCap("go", "A", 0); err != nil {
 		t.Fatal(err)
 	}
-	if c := AccountCapsOf("go", keyID("go-a2")); c.All != 0 {
+	if c := AccountCapsOf("go", a); c.All != 0 {
 		t.Fatalf("lifted: %+v", c)
 	}
 	// held by the windows read, and not by none
@@ -496,7 +498,7 @@ func TestKeyTakesUsageCap(t *testing.T) {
 		}
 	}
 	p, _ = Find("go")
-	k, ok := p.KeyAccountOf(keyID("go-a2"))
+	k, ok := p.KeyAccountOf(a)
 	if !ok {
 		t.Fatal("no such key")
 	}

@@ -66,6 +66,9 @@ type KeyInfo struct {
 	// Balance is the balance the user typed for it and what is left of
 	// it by magpie's count (key_balance_own.go); nil with none.
 	Balance *BalanceEstimate `json:"balance,omitempty"`
+	// BalanceAuth is the balance query of its own account, where it isn't
+	// the provider's (key_balance_auth.go); nil with none.
+	BalanceAuth *KeyBalanceAuthInfo `json:"balanceAuth,omitempty"`
 }
 
 // KeySpend is a key's spend cap as its row tells it: the cap, what magpie
@@ -167,6 +170,23 @@ func keyID(key string) string {
 // KeyID returns the legacy secret fingerprint. KeyAccount.ID is the stable
 // identity used for selection and stays unchanged when its secret rotates.
 func KeyID(key string) string { return keyID(key) }
+
+// keyIdentity resolves a credential to its stable identity. An unsaved bare
+// provider still uses its legacy fingerprint until normalizeKeys gives it an ID.
+func (p Provider) keyIdentity(key string) string {
+	if key == "" {
+		return ""
+	}
+	if p.Key == key && p.KeyID != "" {
+		return p.KeyID
+	}
+	for _, k := range p.Keys {
+		if k.Key == key && k.ID != "" {
+			return k.ID
+		}
+	}
+	return keyID(key)
+}
 
 // mergeKey lists the constructor's Key among Keys when none of them holds
 // it; Key is never persisted as a mirror.
@@ -305,6 +325,7 @@ func (p Provider) KeyList() []KeyInfo {
 			Models:   k.Models,
 			Weight:   k.Weight,
 			Plan:     k.Plan,
+			BalanceAuth: p.keyBalanceAuthInfo(k.Key),
 		})
 	}
 	return out

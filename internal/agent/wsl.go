@@ -73,6 +73,9 @@ type place struct {
 	// wsl is the distro of an agent there, for one magpie runs there
 	// itself (Claude Science's daemon); nil on this machine
 	wsl *distro
+	// gen: a place made for a headless generation (gen.go), whose files
+	// go to another computer
+	gen bool
 }
 
 func here(home string) place { return place{home: home} }
@@ -515,6 +518,25 @@ var wslKinds = []wslKind{
 					return withVia(ownOptions("", cur["model"]), "pi", magpieID+"/")
 				}
 			}
+			if key == "subagent" {
+				// whether pi-subagents is there is the distro's files' to
+				// say: offered while one is set, as magpie last saw it
+				return func(cur map[string]string) []Option {
+					if cur["subagent"] == "" {
+						return nil
+					}
+					return withVia(ownOptions("", cur["subagent"]), "pi", magpieID+"/")
+				}
+			}
+			if key == "subagent_effort" {
+				// and the level they run at, the same way
+				return func(cur map[string]string) []Option {
+					if cur["subagent_effort"] == "" {
+						return nil
+					}
+					return static(piLevels...)
+				}
+			}
 			return nil
 		}},
 	// OmO, a fork of Pi, at its default folder: the distro's variables
@@ -620,14 +642,16 @@ var wslKinds = []wslKind{
 		}},
 	// Qwen Code's ~/.qwen, one settings.json of the same shape as this
 	// machine's; a stopped distro's is looked at once it is started
-	{id: "qwen", name: "Qwen Code", dir: ".qwen", bin: "qwen", in: qwenIn,
+	// its version says whether its settings are 1.x's providers or 0.x's
+	// modelProviders (qwenOneX)
+	{id: "qwen", name: "Qwen Code", dir: ".qwen", bin: "qwen", in: qwenIn, version: true,
 		restart: newNotice("{agent} in WSL {distro} reads a session's model at start-up — start a new session, or /model anew, to use this."),
 		asleep: func(key string) func(map[string]string) []Option {
 			if key != "model" {
 				return nil
 			}
 			return func(cur map[string]string) []Option {
-				return withVia(qwenOwnOptions("", cur["model"]), "qwen", magpieID+"/")
+				return withVia(qwenOwnOptions("", "", "", cur["model"]), "qwen", magpieID+"/")
 			}
 		}},
 	{id: "omp", name: "omp", dir: ".omp", bin: "omp", in: ompIn, version: true,
@@ -1171,7 +1195,7 @@ func asleep(live *Agent, k wslKind, d distro) *Agent {
 		}}
 	for _, lf := range live.Fields {
 		key := lf.Key
-		f := Field{Key: key, Label: lf.Label, Quiet: lf.Quiet, Live: lf.Live, Follows: lf.Follows, Own: lf.Own, Options: lf.Options,
+		f := Field{Key: key, Label: lf.Label, Quiet: lf.Quiet, Live: lf.Live, Follows: lf.Follows, Own: lf.Own, Setting: lf.Setting, Options: lf.Options,
 			Get: func() string { return wslLastSeen(d.Name, k.memo(key)) },
 			Set: func(v string) error {
 				// opening a stopped distro's files is aborted rather than

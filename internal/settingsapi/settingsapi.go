@@ -28,7 +28,7 @@ import (
 // written.
 var Keys = []string{
 	// Appearance
-	"theme", "accent", "colorblind", "reduceMotion", "noBird", "lang", "uiFont", "codeFont",
+	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "lang", "uiFont", "codeFont",
 	// the tray, the Dock and this computer
 	"tray", "dock", "dockWindow", "dockNever", "lightweight", "gpuRendering", "keepAwake", "keepAwakeDisplay",
 	"noWSLAgents", "sessionTerminal", "signInLinkOnly", "quitNoAsk", "restoreOnQuit", "name",
@@ -40,12 +40,12 @@ var Keys = []string{
 	"proxy", "pluginProxy", "updateProxy", "updateSource",
 	// privacy
 	"redact", "redactPersonal", "redactKinds", "redactWords", "redactWordsAnyCase", "redactWordsWhole", "redactShape",
-	"hideRequestText", "noStats", "noUsageStats", "otel",
+	"hideRequestText", "noStats", "noUsageStats", "otel", "gatewayKeepDays", "gatewayKeepMB",
 	// warm-ups and check-ins
-	"codexWarmup", "claudeWarmup", "agyWarmup", "codexWarmAt", "claudeWarmAt", "codexWarmAts", "claudeWarmAts",
+	"codexWarmup", "claudeWarmup", "codexWarmAt", "claudeWarmAt", "codexWarmAts", "claudeWarmAts",
 	"workbuddyCheckin", "traeCheckin", "minimaxCheckin", "qoderCheckin", "checkinAt",
 	// models: replies, vision, images, search
-	"replyModel", "noLoopGuard", "claudeLeanPrompt", "claudeNoExtraUsage", "claudeRegionHold", "claudePrintMode", "refusalRetries", "retryAfterCap",
+	"replyModel", "noLoopGuard", "claudeLeanPrompt", "claudeNoExtraUsage", "claudeRegionHold", "claudeWaysOut", "claudePrintMode", "refusalRetries", "retryAfterCap",
 	"vision", "visionEffort", "imageGen", "videoGen", "imageTimeout", "imageResolution", "classifyTimeout",
 	// what every routing group does that says nothing of its own
 	"groupSink", "groupFirstToken", "groupPatience",
@@ -60,6 +60,7 @@ var Keys = []string{
 // from the window as from the CLI). A setting's "" is its default.
 var Choices = map[string][]string{
 	"theme":           settings.Themes,
+	"contrast":        {"", settings.ContrastMore, settings.ContrastNormal},
 	"lang":            settings.Langs,
 	"tray":            settings.Trays,
 	"currency":        settings.Currencies,
@@ -67,7 +68,6 @@ var Choices = map[string][]string{
 	"trayCurrency":    settings.TotalCurrencies,
 	"codexWarmup":     {"off", "week", "all"},
 	"claudeWarmup":    {"off", "week", "all"},
-	"agyWarmup":       {"off", "week", "all"},
 	"trayUsageEvery":  ints(settings.TrayEvery),
 	"dayStart":        {"0", "1", "2", "3", "4", "5", "6"},
 	"updateChannel":   {settings.UpdateStable, settings.UpdateDaily},
@@ -235,6 +235,14 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	if _, sent := fields["classifyTimeout"]; !sent {
 		in.ClassifyTimeout = cur.ClassifyTimeout
 	}
+	// nor how long and how much recorded gateway conversations are kept,
+	// which a page or a CLI from before them never sends
+	if _, sent := fields["gatewayKeepDays"]; !sent {
+		in.GatewayKeepDays = cur.GatewayKeepDays
+	}
+	if _, sent := fields["gatewayKeepMB"]; !sent {
+		in.GatewayKeepMB = cur.GatewayKeepMB
+	}
 	// nor what every routing group does that says nothing of its own,
 	// which the Routing groups page sets (jiezhengj on Discord)
 	if _, sent := fields["groupSink"]; !sent {
@@ -249,6 +257,10 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	// nor whether animations are stilled (#3813)
 	if _, sent := fields["reduceMotion"]; !sent {
 		in.ReduceMotion = cur.ReduceMotion
+	}
+	// nor Increase contrast, which pages before it never sent
+	if _, sent := fields["contrast"]; !sent {
+		in.Contrast = cur.Contrast
 	}
 	// nor the accent colour, which pages before it never sent
 	if _, sent := fields["accent"]; !sent {
@@ -324,11 +336,17 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.PluginOptions = cur.PluginOptions     // set on its own (plugin-option)
 	in.CheckinOff = cur.CheckinOff           // set on its own (checkin-account)
 	settings.CarryPerModel(&in, &cur)
-	in.Wallpaper = cur.Wallpaper // set on its own (appearance/wallpaper)
+	in.Wallpaper, in.WallpaperShow = cur.Wallpaper, cur.WallpaperShow // set on their own (appearance/wallpaper)
 	in.LAN, in.LANKey = cur.LAN, cur.LANKey
 	in.LANKeyID = cur.LANKeyID
 	// Bark has its own route (bark); the page never sees its key
 	in.BarkServer, in.BarkKey, in.BarkDaily = cur.BarkServer, cur.BarkKey, cur.BarkDaily
+	// and Telegram, Discord and Pushover theirs (alert-channels)
+	in.TelegramToken, in.TelegramChat, in.DiscordWebhook = cur.TelegramToken, cur.TelegramChat, cur.DiscordWebhook
+	in.TelegramAPI = cur.TelegramAPI
+	in.PushoverToken, in.PushoverUser = cur.PushoverToken, cur.PushoverUser
+	// and the update webhook its own (update-hook)
+	in.UpdateHook, in.UpdateHookToken = cur.UpdateHook, cur.UpdateHookToken
 
 	in.Port = cur.Port                           // set on its own (port), which moves the gateway
 	in.CORSOrigins = cur.CORSOrigins             // set on its own (cors)
@@ -395,6 +413,8 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.FullContext = cur.FullContext     // set on its own (full-context)
 	in.CompactAt = cur.CompactAt         // and so is the threshold
 	in.AgentCompacts = cur.AgentCompacts // and each agent's own (agent-compact)
+	// and where in its window each compacts (agent-compact-pct)
+	in.AgentCompactPcts = cur.AgentCompactPcts
 	in.AgentContexts = cur.AgentContexts // and the windows each is told (agent-contexts)
 	in.ContextCap = cur.ContextCap       // and the longest window of every model (context-cap)
 	in.ContextCapAll = cur.ContextCapAll // and whether it holds the user's own windows
@@ -421,6 +441,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.CodexSubagentModel = cur.CodexSubagentModel
 	in.CodexOpen = cur.CodexOpen // set on its own (codex-open)
 	in.DesktopSubagentModel = cur.DesktopSubagentModel
+	in.AgySubagentModel = cur.AgySubagentModel // and Antigravity CLI's, in its row
 	in.DesktopGateway = cur.DesktopGateway     // Desktop's address, set in its row
 	in.CodexServiceTier = cur.CodexServiceTier // codex-service-tier
 	in.CodexClient = cur.CodexClient           // codex-client
@@ -437,12 +458,21 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.CodexAutoReset = cur.CodexAutoReset
 	in.CodexAutoResetOnly = cur.CodexAutoResetOnly // and at which of the two times
 	in.CodexResetLead = cur.CodexResetLead         // and how early before one expires (codex-reset-lead)
+	// and which resets, by the days they have left (codex-reset-days)
+	in.CodexResetDaysLeast, in.CodexResetDaysMost = cur.CodexResetDaysLeast, cur.CodexResetDaysMost
+	in.CodexResetWait = cur.CodexResetWait // and how near a week's renewal none is (codex-reset-wait)
 	// and which of them spend their credits, set there too
 	in.CodexNoCredits = cur.CodexNoCredits
 	in.CodexCreditsLast = cur.CodexCreditsLast   // and which only after everything else
 	in.CodexCreditsFirst = cur.CodexCreditsFirst // and which before another account
 	// and each Codex account's own daily warm-up (codex-warm-at)
 	in.CodexWarmAtOf = cur.CodexWarmAtOf
+	// the zones the times of day were typed in: the browser's, sent as
+	// clockZone (not a setting), for each this save changes. The CLI
+	// sends none, so a time it sets is on this computer's clock.
+	var zone string
+	_ = json.Unmarshal(fields["clockZone"], &zone)
+	in.ClocksSetIn(cur, zone)
 	// and the text size, which the keyboard changes too (text-size)
 	in.TextSize = cur.TextSize
 	in.PageWidth = cur.PageWidth // set separately by page-width
@@ -459,6 +489,9 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	// gateway mode, set on its own (gateway-mode)
 	in.GatewayMode = cur.GatewayMode
 	in.NoAccountDiscovery = cur.NoAccountDiscovery // set on its own (account-discovery, or the CLI)
+	if c := in.Contrast; c != "" && c != settings.ContrastMore && c != settings.ContrastNormal {
+		return in, fmt.Errorf("contrast is %q, %q or \"\" (as the system), not %q", settings.ContrastMore, settings.ContrastNormal, c)
+	}
 	if v := strings.TrimSpace(in.Vision); v != "" && v != "off" && v != cur.Vision {
 		if _, _, ok := provider.Resolve(v); !ok {
 			return in, fmt.Errorf("no model %s to describe images", v)

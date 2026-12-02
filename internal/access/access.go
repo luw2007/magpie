@@ -144,6 +144,7 @@ type Key struct {
 	// Models are the models the key may use (#882): "<provider>/<model>",
 	// "<provider>/*" or a group's "group/<name>"; none for every model,
 	// unless it lists accounts: then its accounts' providers' (HeldModels).
+	// NoModels alone is no model: a key for MCP servers only.
 	Models []string `json:"models,omitempty"`
 	// Aliases are the names the key gives models (tsingchao on X): a name
 	// its client asks by, the model "<provider>/<model>" it stands for.
@@ -206,6 +207,11 @@ type Key struct {
 	// queue and go out in order, as over a provider's MaxConcurrency.
 	// 0 for no limit.
 	MaxConcurrency int `json:"maxConcurrency,omitempty"`
+	// MaxSessions is how many of the key's conversations may be active
+	// at once (gakiclin1 on X): one that had a request in the last
+	// SessionIdle. A request that would open one more is refused; one of
+	// an active conversation goes on. 0 for no limit.
+	MaxSessions int `json:"maxSessions,omitempty"`
 	// ServiceTier is the service tier the key's OpenAI-API requests (Chat
 	// and Responses) are sent at whatever the client asked (JackyFill on
 	// X): settings.CodexTierStandard for none, "priority" (Codex's Fast)
@@ -232,7 +238,7 @@ type Key struct {
 const RoutingSmart = "smart"
 
 // keyRoutings are the built-in routings a key can set, besides Smart.
-var keyRoutings = []string{provider.Ordered, provider.Drain, provider.PaceDrain, provider.Rotate, provider.LeastUsed, provider.Pace, provider.Weighted, provider.FreeFirst, provider.Fastest, provider.Cheapest, provider.FreeExpiring, provider.SmallFirst}
+var keyRoutings = []string{provider.Ordered, provider.Drain, provider.PaceDrain, provider.Rotate, provider.LeastUsed, provider.Pace, provider.Weighted, provider.FreeFirst, provider.Fastest, provider.Cheapest, provider.FreeExpiring, provider.FreeCheapest, provider.SmallFirst}
 
 // CleanRouting is a key's group routing as it is kept: "" to follow the
 // group, RoutingSmart, a built-in routing or a plugin's.
@@ -296,6 +302,13 @@ func CleanTier(v string) (string, error) {
 // provider's.
 const MaxKeyConcurrency = 1000
 
+// MaxKeySessions is the most MaxSessions a key may have.
+const MaxKeySessions = 1000
+
+// SessionIdle is how long a conversation counts as active after its last
+// request, for a MaxSessions (a key's, a provider's accounts').
+const SessionIdle = 30 * time.Minute
+
 // Identity is the gateway key a request came with, its budget, the
 // models and the accounts it may use.
 type Identity struct {
@@ -340,6 +353,10 @@ type Identity struct {
 	// (Key.MaxConcurrency), 0 for none; an issued key is held to its
 	// issuer's too (Issuer.MaxConcurrency).
 	MaxConcurrency int
+	// MaxSessions is the key's own cap on conversations active at once
+	// (Key.MaxSessions), 0 for none; an issued key is held to its
+	// issuer's too.
+	MaxSessions int
 	// ServiceTier is Key.ServiceTier.
 	ServiceTier string
 	// Redact is Key.Redact; an issued key is held on by its issuer's on.
@@ -355,6 +372,15 @@ type Identity struct {
 	// Group is the routing group, by name, whose own accounts hold the
 	// request as well (HeldToGroup); "" when none does.
 	Group string
+	// Agent is the agent whose own account or key of some providers
+	// (provider.Provider.AgentAccounts, nb5p on Discord) holds the request
+	// as well (HeldToAgent); "" when none does.
+	Agent string
+	// agentOnly is set when every account the request is held to is the
+	// agent's (HeldToAgent on an identity held to none): it holds which
+	// account serves, never what a key held to some is kept from
+	// (KeyHeld).
+	agentOnly bool
 	// Spent are the key's limits of some models (Limit.Models) with
 	// nothing left, as the gateway found them for this request: their
 	// models are left out of its candidates, a routing group's members
@@ -532,7 +558,8 @@ type Change struct {
 	// resets every one. For "move-key" it is the place in the list the key
 	// goes to, counted from 0.
 	Index *int `json:"index,omitempty"`
-	// Models is what "models-key" sets; none lets the key use every model.
+	// Models is what "models-key" sets; none lets the key use every model,
+	// NoModels alone none.
 	Models []string `json:"models,omitempty"`
 	// Aliases is what "aliases-key" sets; none takes the names away.
 	Aliases map[string]string `json:"aliases,omitempty"`
@@ -560,6 +587,9 @@ type Change struct {
 	// MaxConcurrency is what "concurrency-key" sets: how many requests
 	// the key may have in flight at once, 0 for no limit.
 	MaxConcurrency int `json:"maxConcurrency,omitempty"`
+	// MaxSessions is what "sessions-key" sets: how many conversations
+	// the key may have active at once, 0 for no limit.
+	MaxSessions int `json:"maxSessions,omitempty"`
 	// ServiceTier is what "tier-key" sets (Key.ServiceTier), "" to follow
 	// the request.
 	ServiceTier string `json:"serviceTier,omitempty"`
@@ -744,6 +774,11 @@ func Update(action string, in Change) (string, error) {
 				return "", fmt.Errorf("Requests at once: a whole number from 0 to %d", MaxKeyConcurrency)
 			}
 			keys[i].MaxConcurrency = in.MaxConcurrency
+		case "sessions-key":
+			if in.MaxSessions < 0 || in.MaxSessions > MaxKeySessions {
+				return "", fmt.Errorf("Sessions at once: a whole number from 0 to %d", MaxKeySessions)
+			}
+			keys[i].MaxSessions = in.MaxSessions
 		case "tier-key":
 			tier, err := CleanTier(in.ServiceTier)
 			if err != nil {
@@ -844,7 +879,7 @@ func Update(action string, in Change) (string, error) {
 		default:
 			return "", fmt.Errorf("unknown key action %q", action)
 		}
-		if defaultKey && action != "remove-key" && action != "rename-key" && action != "limit-key" && action != "reset-limit-key" && action != "models-key" && action != "aliases-key" && action != "accounts-key" && action != "mcp-key" && action != "quotas-key" && action != "concurrency-key" && action != "tier-key" && action != "routing-key" && action != "redact-key" && action != "access-key" && action != "issuer-key" && action != "admin-key" && action != "memory-key" && action != "move-key" {
+		if defaultKey && action != "remove-key" && action != "rename-key" && action != "limit-key" && action != "reset-limit-key" && action != "models-key" && action != "aliases-key" && action != "accounts-key" && action != "mcp-key" && action != "quotas-key" && action != "concurrency-key" && action != "sessions-key" && action != "tier-key" && action != "routing-key" && action != "redact-key" && action != "access-key" && action != "issuer-key" && action != "admin-key" && action != "memory-key" && action != "move-key" {
 			mirror = &keys[i]
 		}
 	}

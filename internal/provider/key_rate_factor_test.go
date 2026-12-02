@@ -24,6 +24,11 @@ func TestKeyRateFactorTimesReadRate(t *testing.T) {
 		KeyRateFactors: map[string]float64{cheap: 2.5, own: 3, free: 2}}); err != nil {
 		t.Fatal(err)
 	}
+	p, _ := Find("openai")
+	cheap = p.keyIdentity("sk-cheap")
+	pro, _ = p.accountRef("Pro")
+	own, _ = p.accountRef("Own")
+	free, _ = p.accountRef("Free")
 	readKeyRatesDue(t.Context())
 	s := settings.Load()
 	for _, c := range []struct {
@@ -41,7 +46,7 @@ func TestKeyRateFactorTimesReadRate(t *testing.T) {
 			t.Errorf("key %q: $%v in, want $%v (%v)", c.key, pr.Input, c.want, ok)
 		}
 	}
-	p, _ := Find("openai")
+	p, _ = Find("openai")
 	if pr, ok := p.PriceAt(s, "sol", time.Time{}); !ok || !near(pr.Input, 0.35) {
 		t.Fatalf("PriceAt with Cheap: %+v %v", pr, ok)
 	}

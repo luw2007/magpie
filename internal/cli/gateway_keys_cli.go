@@ -55,6 +55,10 @@ func gatewayKeysTo(out io.Writer, args []string) error {
 		access.MigrateLegacyLANKeyBestEffort()
 		return gatewayKeyConcurrency(out, args[1:])
 	}
+	if action == "sessions" {
+		access.MigrateLegacyLANKeyBestEffort()
+		return gatewayKeySessions(out, args[1:])
+	}
 	if action == "tier" {
 		access.MigrateLegacyLANKeyBestEffort()
 		return gatewayKeyTier(out, args[1:])
@@ -128,7 +132,7 @@ func gatewayKeysTo(out io.Writer, args []string) error {
 		args = args[:2]
 	}
 	if (action == "list" && len(args) != 1) || (action != "list" && len(args) != 2) {
-		return fmt.Errorf("usage: magpie gateway-key list | add <name> [--key <value> | --key -] [--read-only] | rotate <id> [--key <value> | --key -] | remove <id> | limit <id> [list | off | reset [<n>] | remove <n> | [add] day|week|month|total|<N>d|<N>h|account [--account <provider>/<account> --window <name>] [--tokens N] [--cost USD] [--cache-reads] [--model <provider>/<model>|<provider>/* ...]] | models <id> [all | <provider>/<model>|<provider>/*|re:<regexp> ...] | aliases <id> [none | <name>=<provider>/<model> ...] | accounts <id> [all | <provider>/<account>|<provider>/<key id> ...] | quotas <id> [on | off] | concurrency <id> [<n> | off] | tier <id> [follow | standard | fast | ultrafast] | routing <id> [follow | smart | order | drain | pace-drain | rotate | usage | pace | weight | free | fast | cheap | expiring | fit | <plugin>/<name>] | redact <id> [follow | on | off] | mcp <id> [all | none | <server>|<server>/<tool> ...] | access <id> [read-only | full] | move <id> <place> | issue --ttl <duration> [--name <name>] [--models a,b] [--accounts a,b] [--tokens N] [--cost USD] [--read-only] [--from <id>] | issuer <id> [on | off] | oidc [list | add --key <id> --repo owner/name … | remove <rule id>]")
+		return fmt.Errorf("usage: magpie gateway-key list | add <name> [--key <value> | --key -] [--read-only] | rotate <id> [--key <value> | --key -] | remove <id> | limit <id> [list | off | reset [<n>] | remove <n> | [add] day|week|month|total|<N>d|<N>h|account [--account <provider>/<account> --window <name>] [--tokens N] [--cost USD] [--cache-reads] [--model <provider>/<model>|<provider>/* ...]] | models <id> [all | none | <provider>/<model>|<provider>/*|re:<regexp> ...] | aliases <id> [none | <name>=<provider>/<model> ...] | accounts <id> [all | <provider>/<account>|<provider>/<key id> ...] | quotas <id> [on | off] | concurrency <id> [<n> | off] | sessions <id> [<n> | off] | tier <id> [follow | standard | fast | ultrafast] | routing <id> [follow | smart | order | drain | pace-drain | rotate | usage | pace | weight | free | fast | cheap | expiring | free-cheap | fit | <plugin>/<name>] | redact <id> [follow | on | off] | mcp <id> [all | none | <server>|<server>/<tool> ...] | access <id> [read-only | full] | move <id> <place> | issue --ttl <duration> [--name <name>] [--models a,b] [--accounts a,b] [--tokens N] [--cost USD] [--read-only] [--from <id>] | issuer <id> [on | off] | oidc [list | add --key <id> --repo owner/name … | remove <rule id>]")
 	}
 	switch action {
 	case "list", "add", "rotate", "remove":
@@ -164,7 +168,9 @@ func gatewayKeysTo(out io.Writer, args []string) error {
 			// a key that names accounts and no model may use only its
 			// accounts' providers' models (access.HeldModels)
 			models := "all"
-			if ms := access.HeldModels(k.Models, access.ExpandGroups(k.Accounts)); len(ms) > 0 {
+			if ms := access.HeldModels(k.Models, access.ExpandGroups(k.Accounts)); slices.Equal(ms, []string{access.NoModels}) {
+				models = "none" // MCP servers only
+			} else if len(ms) > 0 {
 				models = strings.Join(ms, ",")
 			}
 			accounts := "all"
@@ -510,16 +516,24 @@ func parseKeyLimit(window string, rest []string, usage error) (*access.Limit, er
 //
 //	magpie gateway-key models <id>                          the models it may use
 //	magpie gateway-key models <id> all                      every model
+//	magpie gateway-key models <id> none                     no model: MCP servers only
 //	magpie gateway-key models <id> openai/gpt-5 anthropic/*  only these
 func gatewayKeyModels(out io.Writer, args []string) error {
+	usage := fmt.Errorf("usage: magpie gateway-key models <id> [all | none | <provider>/<model>|<provider>/*|re:<regexp> ...]")
 	if len(args) == 0 {
-		return fmt.Errorf("usage: magpie gateway-key models <id> [all | <provider>/<model>|<provider>/* ...]")
+		return usage
 	}
 	id := args[0]
 	if len(args) > 1 {
 		ms := args[1:]
-		if len(ms) == 1 && ms[0] == "all" {
+		switch {
+		case len(ms) == 1 && ms[0] == "all":
 			ms = nil
+		case len(ms) == 1 && ms[0] == "none":
+			ms = []string{access.NoModels}
+		case slices.ContainsFunc(ms, func(m string) bool { return strings.HasPrefix(m, "-") }):
+			// a flag, or the list's own mark, is never taken as a model
+			return usage
 		}
 		if _, err := access.Update("models-key", access.Change{Key: id, Models: ms}); err != nil {
 			return err
@@ -540,6 +554,10 @@ func gatewayKeyModels(out io.Writer, args []string) error {
 	}
 	if len(k.Models) == 0 {
 		_, err = fmt.Fprintf(out, "%s: every model\n", k.Name)
+		return err
+	}
+	if slices.Equal(k.Models, []string{access.NoModels}) {
+		_, err = fmt.Fprintf(out, "%s: no model, MCP servers only\n", k.Name)
 		return err
 	}
 	_, err = fmt.Fprintf(out, "%s: only %s\n", k.Name, strings.Join(k.Models, ", "))
@@ -881,6 +899,52 @@ func gatewayKeyConcurrency(out io.Writer, args []string) error {
 	return err
 }
 
+// gatewayKeySessions shows or sets how many conversations a key may have
+// active at once (gakiclin1 on X); one more is turned away until one has
+// been idle access.SessionIdle:
+//
+//	magpie gateway-key sessions <id>           its limit, or none
+//	magpie gateway-key sessions <id> <n>|off   at most n at once, or none
+func gatewayKeySessions(out io.Writer, args []string) error {
+	usage := fmt.Errorf("usage: magpie gateway-key sessions <id> [<n> | off], n a whole number from 1 to %d", access.MaxKeySessions)
+	if len(args) == 0 || len(args) > 2 {
+		return usage
+	}
+	id := args[0]
+	if len(args) == 2 {
+		n := 0
+		if args[1] != "off" {
+			v, err := strconv.Atoi(args[1])
+			if err != nil || v < 1 || v > access.MaxKeySessions {
+				return usage
+			}
+			n = v
+		}
+		if _, err := access.Update("sessions-key", access.Change{Key: id, MaxSessions: n}); err != nil {
+			return err
+		}
+	}
+	keys, err := access.List()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(keys, func(k access.Key) bool { return k.ID == id })
+	if i < 0 {
+		return fmt.Errorf("Key not found")
+	}
+	k := keys[i]
+	if k.MaxSessions > 0 {
+		convs := "conversations"
+		if k.MaxSessions == 1 {
+			convs = "conversation"
+		}
+		_, err = fmt.Fprintf(out, "%s: at most %d %s at once; a new one past them is turned away until one has been idle %d minutes\n", k.Name, k.MaxSessions, convs, int(access.SessionIdle.Minutes()))
+	} else {
+		_, err = fmt.Fprintf(out, "%s: no limit on sessions at once\n", k.Name)
+	}
+	return err
+}
+
 // gatewayKeyTier shows or sets the service tier a key's OpenAI-API requests
 // are sent at whatever the client asked (JackyFill on X):
 //
@@ -915,7 +979,7 @@ func gatewayKeyTier(out io.Writer, args []string) error {
 // justforlxz on X):
 //
 //	magpie gateway-key routing <id>             its routing
-//	magpie gateway-key routing <id> follow|smart|order|drain|pace-drain|rotate|usage|pace|weight|free|fast|cheap|expiring|fit|<plugin>/<name>
+//	magpie gateway-key routing <id> follow|smart|order|drain|pace-drain|rotate|usage|pace|weight|free|fast|cheap|expiring|free-cheap|fit|<plugin>/<name>
 func gatewayKeyRouting(out io.Writer, args []string) error {
 	if len(args) == 0 || len(args) > 2 {
 		return fmt.Errorf("usage: magpie gateway-key routing <id> [follow | smart | order | drain | pace-drain | rotate | usage | pace | weight | free | fast | cheap | expiring | fit | <plugin>/<name>]")

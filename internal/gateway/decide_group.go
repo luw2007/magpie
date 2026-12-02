@@ -88,7 +88,7 @@ func (s *Server) decideFailed(c candidate, status int, header http.Header, body 
 // in turn until one answers, or the last one's answer passed on.
 func (s *Server) serveDecisionGroup(w http.ResponseWriter, r *http.Request, body []byte, asked string, g provider.Group, ms []provider.Member) {
 	start := time.Now()
-	if refuseOff(w, provider.Chat, asked) { // every model of it disabled (#1867)
+	if refuseOff(w, r, provider.Chat, asked) { // every model of it disabled (#1867)
 		return
 	}
 	// routed as the calling key says, where it says (justforlxz on X)
@@ -231,6 +231,7 @@ func (s *Server) serveDecideTries(w http.ResponseWriter, r *http.Request, body [
 		// the record names the try that had it last, not the first
 		// planned (noteMaskedUntil)
 		m, noted := noteMaskedUntil(r, "systemone", hits, string(body), tr.ID, cs[0].p.ID, asked)
+		noteRulesAlone(r, hits)
 		if m != nil {
 			s.trace.update(tr, func(t *Route) { t.Masked = m })
 		}
@@ -241,6 +242,10 @@ func (s *Server) serveDecideTries(w http.ResponseWriter, r *http.Request, body [
 		last := i == len(cs)-1
 		at := time.Now()
 		went = c.model
+		var keyID, keyName string
+		if c.p.Account == nil && c.p.Key != "" {
+			keyID, keyName = c.p.KeyID, c.p.KeyName
+		}
 		s.trace.update(tr, func(t *Route) {
 			t.Provider = c.p.ID
 			t.Tries = append(t.Tries, Try{ID: c.rest, Model: c.model, Start: at})
@@ -253,7 +258,7 @@ func (s *Server) serveDecideTries(w http.ResponseWriter, r *http.Request, body [
 				try.Done, try.Status, try.Millis, try.Error, try.Fail, try.Rest = true, status, ms, msg, fail, rest
 				if status < 400 || last || r.Context().Err() != nil {
 					t.Done, t.Status, t.Error, t.Millis, t.Tokens = true, status, msg, time.Since(start).Milliseconds(), used.Input+used.Output
-					t.Usage = routeUsage(c.p.ID, c.model, used)
+					t.Usage = routeUsage(c.p.ID, c.model, keyID, used, try.Tier, try.TierServed)
 				}
 			})
 		}
@@ -298,7 +303,9 @@ func (s *Server) serveDecideTries(w http.ResponseWriter, r *http.Request, body [
 		}
 		if status >= 400 {
 			fail, rest = s.decideFailed(c, status, header, b)
-			if !last && retryable(status, b) {
+			// WorkBuddy's 400 11133 is its model's moment (wbModelState):
+			// the next one is asked, and nobody rests (decideFailed)
+			if !last && (retryable(status, b) || wbModelState(c.p, status, b)) {
 				tried(status, errMsg, fail, rest, used)
 				skipped = append(skipped, fmt.Sprintf("%s: %s", c.label(), errMsg))
 				continue
@@ -309,15 +316,6 @@ func (s *Server) serveDecideTries(w http.ResponseWriter, r *http.Request, body [
 		tried(status, errMsg, fail, rest, used)
 		if status < 400 {
 			servedCandidate(c, used.Input+used.Output)
-		}
-		var keyID, keyName string
-		if c.p.Account == nil && c.p.Key != "" {
-			for _, k := range c.p.KeyList() {
-				if k.ID == c.p.KeyID {
-					keyID, keyName = k.ID, k.Name
-					break
-				}
-			}
 		}
 		call.Status, call.Error, call.Fallback = status, errMsg, strings.Join(skipped, "; ")
 		call.Usage = Usage{Input: use.Usage.Input, Output: use.Usage.Output, Served: use.Model}
@@ -401,7 +399,7 @@ func (s *Server) askDecider(wait time.Duration, who access.Identity, p provider.
 // X: every Codex turn went to the group's first member, gpt-6-luna
 // itself, with no record of the classifier's calls).
 func decisionsUnserved(p provider.Provider, status int, body []byte) bool {
-	if p.DecideVia() != provider.ViaOpenAI {
+	if p.DecideVia() != provider.ViaOpenAI || provider.HostOf(p.Decide) != "api.openai.com" {
 		return false
 	}
 	switch status {
@@ -454,9 +452,16 @@ func (s *Server) askDecideTries(wait time.Duration, cs []candidate, intents []st
 		if ctx.Err() != nil {
 			break // the wait is spent: the rest are not asked, nor rested
 		}
-		if v, err = s.askJev(ctx, wait, c.p, c.model, intents, prev, effort, text); err == nil {
+		if v, err = s.askJev(context.WithValue(ctx, decideSeat{}, c), wait, c.p, c.model, intents, prev, effort, text); err == nil {
 			servedCandidate(c, 0)
 			return v, nil
+		}
+		if errors.As(err, new(intentFailed)) || errors.As(err, new(effortFailed)) {
+			// it answered, declining one question: the other's answer
+			// holds, and another key of the same model would be asked
+			// the same words
+			servedCandidate(c, 0)
+			return v, err
 		}
 		var refused decideRefused
 		var answer answerError

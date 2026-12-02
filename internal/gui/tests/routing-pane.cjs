@@ -25,10 +25,10 @@ async function openPane(page, name) {
   await page.locator("#view-routing").waitFor({ state: "visible" });
   const i = PANES.indexOf(name);
   if (i < 0) throw new Error("no routing pane " + name);
-  const button = page.locator("#rtPages .opt").nth(i);
+  const button = page.locator("#routingTabs .opt").nth(i);
   await button.waitFor();
   if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
-  await page.waitForFunction((n) => document.querySelectorAll("#rtPages .opt")[n]?.getAttribute("aria-pressed") === "true", i);
+  await page.waitForFunction((n) => document.querySelectorAll("#routingTabs .opt")[n]?.getAttribute("aria-pressed") === "true", i);
 }
 
 // Which pane is on, and which panes' content the reader can see. With the
@@ -36,7 +36,7 @@ async function openPane(page, name) {
 // subpage it was left on.
 const shownPane = (page) => page.evaluate(() => {
   const routing = document.querySelector("#view-routing");
-  const on = routing && !routing.hidden ? [...document.querySelectorAll("#rtPages .opt")].findIndex((b) => b.getAttribute("aria-pressed") === "true") : -1;
+  const on = routing && !routing.hidden ? [...document.querySelectorAll("#routingTabs .opt")].findIndex((b) => b.getAttribute("aria-pressed") === "true") : -1;
   const seen = (sel) => { const e = document.querySelector(sel); return !!e && !e.closest("[hidden]") && e.getClientRects().length > 0; };
   return { on, live: seen("#rt"), requests: seen(".rt-cols"), groups: seen(".rt-groups"), pools: seen(".rt-pools") };
 });

@@ -108,7 +108,7 @@ func TestAdvisorCallHasItsOwnRow(t *testing.T) {
 				io.WriteString(w, advisedReply(stream))
 			}))
 			t.Cleanup(srv.Close)
-			if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Anthropic: srv.URL, Models: []string{"claude-opus-5.5", "claude-sonnet-5-5"}}); err != nil {
+			if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Keys: []provider.KeyAccount{{ID: provider.KeyID("k"), Key: "k"}}, Anthropic: srv.URL, Models: []string{"claude-opus-5.5", "claude-sonnet-5-5"}}); err != nil {
 				t.Fatal(err)
 			}
 			body := advisorTurn("relay/claude-sonnet-5-5", "relay/claude-opus-5-5")
@@ -160,6 +160,9 @@ func TestAdvisorCallHasItsOwnRow(t *testing.T) {
 			}
 			var models []string
 			for _, u := range route.Usage {
+				if got := u.PricingRecord(time.Time{}).ProviderKeyID; got != provider.KeyID("k") {
+					t.Errorf("Routing's %s usage lost the billed key: %q", u.Model, got)
+				}
 				models = append(models, fmt.Sprintf("%s:%d/%d", u.Model, u.Input, u.Output))
 			}
 			if got := strings.Join(models, ","); got != "claude-opus-5.5:823/1612,claude-sonnet-5-5:1760/531" {
