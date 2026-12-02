@@ -389,6 +389,16 @@ kept account says its day's twelve over the kept ten, and the note says
 the counts are today's. Chromium and WebKit, in English, Chinese,
 Traditional Chinese, Japanese and German.
 
+`routing-dots-on-wires.test.cjs` checks that every request's dot stays on a
+wire as the Routing stage moves (@shittosurunano on X): a request turned
+away 429 waits at magpie to be tried again, another is held at the key, a
+third waits for routing to pick; then a fourth agent comes onto the stage,
+and the window narrows to 560px and widens again. The tray panel's Routing
+tab is checked too: a dot waiting at a provider stays on its wire when
+another agent and provider take places. Chromium and WebKit, motion on and
+reduced, in English, Chinese, Traditional Chinese, Japanese and German;
+`MAGPIE_ASSETS` points it at other assets.
+
 `dates-gui-lang.test.cjs` checks that dates and times read in the GUI's
 language, not the system's (#1843): English on a zh-CN browser, English on
 en-GB (the system's own English kept), and Chinese, Traditional Chinese,
@@ -1144,8 +1154,17 @@ posted once, not twice (Chromium only: Playwright can't hold a tap in
 WebKit). A list of rows, each with its control, drawn again with a row gone,
 come in or moved above the pressed one picks nothing, whether its rows have
 `data-*` or not, and picks the pressed option when drawn again the same.
-Chromium and WebKit, English, Chinese, Japanese and German, 900 and 440px
-wide:
+Settings › About is drawn anew on each redraw. With the reader wheeled
+to its foot, in a window sized so About runs some 50px past it, an
+option pressed through a redraw is clicked once, the page is as tall at
+the redraw's first layout as before, and it doesn't scroll (#8061:
+Download source's line, drawn a moment later, left the page 25px shorter
+for a frame). With navigator.platform faked as Win32 and as MacIntel,
+a redraw draws every visible control on each tab anew at once, Windows'
+tray icon number and the Mac's menu bar Claude logo (traywindows.js)
+among them (#6990). Those cases in Chromium and WebKit, English, 900px
+wide; the rest in Chromium and WebKit, English, Chinese, Japanese and
+German, 900 and 440px wide:
 
 ```sh
 node --test internal/gui/tests/segs-press-redraw.test.cjs

@@ -764,6 +764,8 @@ func fetchSubscriptionUsage(ctx context.Context) []SubscriptionQuota {
 	fetches = append(fetches, pluginUsageFetches(via, hidden, placed)...)
 	fetched := make(chan []SubscriptionQuota, 1)
 	go func() { fetched <- collectUsageSources(ctx0, UsageSources(), QuotaPools(), All()) }()
+	// agy's usage is read only when the user refreshes it.
+	fetches = append(fetches, agyCardFetches(ctx, via, hidden)...)
 	// each fetch keeps what it read (keepLast) itself: an account's
 	// reading, shared with LoginUsage, is kept once
 	out := make([]SubscriptionQuota, len(fetches))
