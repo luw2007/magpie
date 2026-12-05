@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -119,8 +120,11 @@ type KeyRest struct {
 	// rest as soon as it answers (gateway/rest_probe.go)
 	Probed bool `json:"probed,omitempty"`
 	// By: what set how long (gateway.Rest.By): "resets" or "retry-after"
-	// when the vendor named the time
+	// when the vendor named the time, "disabled" for an account its
+	// vendor disabled, out until the user acts
 	By string `json:"by,omitempty"`
+	// Vendor: who disabled it, for a "disabled" rest (gateway.Rest.Vendor)
+	Vendor string `json:"vendor,omitempty"`
 	// Model: the one model resting, the account still answering its
 	// others; "" for the whole account or key
 	Model string `json:"model,omitempty"`
@@ -174,6 +178,98 @@ func newKeyID() string {
 		panic("generating key identity: " + err.Error())
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// KeyShown is how a key is shown: by the name the user gave it, else
+// masked. Every list, card, log and message names a key through it (or
+// KeyInfo.Shown, KeyShownOf), so a key reads the same everywhere
+// (quentin_hsu on X: a named key still read as its mask in places).
+func KeyShown(name, key string) string {
+	if name != "" {
+		return name
+	}
+	return Mask(key)
+}
+
+// Shown is KeyShown of a listed key: its name, else masked, else its
+// stable identity.
+func (k KeyInfo) Shown() string {
+	if k.Name != "" {
+		return k.Name
+	}
+	if k.Masked != "" {
+		return k.Masked
+	}
+	return k.ID
+}
+
+// KeyShownOf is how the key of stable identity or fingerprint kid, one of
+// the provider pid's, is shown now: by its name as it is now, so a rename
+// reaches what was recorded before it, including a secret since rotated;
+// else kept, what the record kept of it (its name or mask then); else kid.
+func KeyShownOf(pid, kid, kept string) string {
+	if p := lookIn(sharedAll(), pid); p != nil && kid != "" {
+		ref := strings.ToLower(kid)
+		if id, ok := p.KeyFingerprints[ref]; ok {
+			ref = strings.ToLower(id)
+		}
+		if ref != "" {
+			if p.Key != "" && (strings.EqualFold(p.KeyID, ref) || keyID(p.Key) == ref) {
+				return KeyShown(p.KeyName, p.Key)
+			}
+			for _, k := range p.Keys {
+				if k.Key != "" && (strings.EqualFold(k.ID, ref) || keyID(k.Key) == ref) {
+					return KeyShown(k.Name, k.Key)
+				}
+			}
+		}
+	}
+	return cmp.Or(kept, kid)
+}
+
+// RestParts are the parts of a rest or checkpoint id as the gateway makes
+// them (RestKey, ServedID): "pid@user" an account's, "pid#kid" a key's,
+// "pid" a provider's with one key, each with "/model" after it for a
+// rest of one model. A provider's id holds none of the marks, nor an
+// account or key identity a "/", so the first mark ends the id and the
+// first "/" the account, whatever the model's id holds.
+func RestParts(id string) (pid, user, kid, model string) {
+	i := strings.IndexAny(id, "@#/")
+	if i < 0 {
+		return id, "", "", ""
+	}
+	pid, mark, rest := id[:i], id[i], id[i+1:]
+	if mark == '/' {
+		return pid, "", "", rest
+	}
+	who, model, _ := strings.Cut(rest, "/")
+	if mark == '#' {
+		return pid, "", who, model
+	}
+	return pid, who, "", model
+}
+
+// RestShown is a rest or checkpoint id (RestParts) as a message shows
+// it: the provider's name, and the account or key by how it is shown
+// now ("Claude Code (work)", "DeepSeek (team key) · deepseek-v4").
+func RestShown(id string) string {
+	pid, user, kid, model := RestParts(id)
+	name := pid
+	if p := lookIn(sharedAll(), pid); p != nil && p.Name != "" {
+		name = p.Name
+	} else if n, _ := KnownFace(pid); n != "" {
+		name = n
+	}
+	switch {
+	case user != "":
+		name += " (" + AccountShownOf(pid, user) + ")"
+	case kid != "":
+		name += " (" + KeyShownOf(pid, kid, "") + ")"
+	}
+	if model != "" {
+		name += " · " + model
+	}
+	return name
 }
 
 // keyID is the legacy secret fingerprint used by persisted per-key maps.

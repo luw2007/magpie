@@ -701,6 +701,16 @@ type planned struct {
 	grouped bool
 }
 
+// shown is the account or key w is of as a message names it: an account
+// by the name the user gave it (AccountShownOf), a key as Who has it
+// (KeyShown). Who stays the account's own: it is matched.
+func (w Weighed) shown() string {
+	if w.Kind == "account" && w.Who != "" {
+		return provider.AccountShownOf(w.Provider, w.Who)
+	}
+	return w.Who
+}
+
 func weighed(c candidate, p provider.Provider, wg weighing, fallback bool, from provider.Protocol) Weighed {
 	w := Weighed{ID: c.rest, Provider: p.ID, Name: p.Name, Icon: p.Icon, Preset: p.Preset, Model: c.model, Fixed: c.effort, Fast: c.fast, Ultra: c.fast && c.ultra,
 		Routing: p.Routing, Fallback: fallback, Shared: c.rest != p.ID, Rank: c.rank, NoURL: c.noURL, Reserve: c.reserve, UseFirst: c.p.UseFirst, PastCap: c.pastCap}
@@ -713,10 +723,7 @@ func weighed(c candidate, p provider.Provider, wg weighing, fallback bool, from 
 			w.Agent = c.p.ID
 		}
 	case c.rest != p.ID:
-		w.Kind, w.Who = "key", c.p.SelectedKey().Name
-		if w.Who == "" {
-			w.Who = provider.Mask(c.p.Key)
-		}
+		w.Kind, w.Who = "key", provider.KeyShown(c.p.SelectedKey().Name, c.p.Key)
 		w.Fit, w.Speaks = keyFit(c.p, c.model, from), c.p.SelectedKey().Protocol
 	default:
 		w.Kind = "provider"
@@ -866,6 +873,10 @@ func (t *trace) changed() {
 func (t *trace) beginFor(req *http.Request, r Route) *Route {
 	r.CallerKey, r.CallerKeyName = callerKeyOf(req.Context())
 	r.Client, r.ClientName, r.ClientFwd = clientOf(req)
+	if r.Session == "" {
+		// an advisor call magpie made, beside the request it was made for
+		r.Session, _ = advisedFor(req)
+	}
 	// a Codex turn another app ran (codexForHost) is Codex's, and the
 	// Routing page names the app beside it: "T3 Code · Codex" apart from
 	// a Codex run on its own (#8590)

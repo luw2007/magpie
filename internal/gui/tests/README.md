@@ -2588,7 +2588,11 @@ its readings as a line, the least-squares line since the last top-up dashed
 on to zero, "Runs out in 3d at this pace" and the spend a day, a click (or
 Enter) enlarging the plot and another taking it back without moving the
 page, no curve for a key of one reading, and the allowances' Off taking it
-away, in Chinese and English, light and dark.
+away, in Chinese and English, light and dark. A balance read at zero or
+below (nb5p on Discord: ¥-0.03 said to run out in 2 days) says "Used up"
+with its spend a day and no dashes past now, even with a runsOut sent, in
+all five languages at 900px and 380px; `MAGPIE_ASSETS` selects older
+assets to see it fail.
 
 `usage-peers.test.cjs` checks the lines over the Usage page's Requests that
 say how each remote magpie's usage is pulled: none without a remote; "reading"

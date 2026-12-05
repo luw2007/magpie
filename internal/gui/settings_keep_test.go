@@ -22,6 +22,9 @@ func TestSettingsSaveKeepsCorruptFile(t *testing.T) {
 		{"/api/settings/quota-left", `{"on":true}`},
 		{"/api/settings/panel-art", `{"hidden":true}`},
 		{"/api/settings/savings", `{"on":false}`},
+		{"/api/plugin-pages/fold", `{"folded":true}`},
+		{"/api/providers/groups", `{"groups":[{"id":"g1","name":"Relays","members":["relay"]}]}`},
+		{"/api/providers/groups/fold", `{"id":"g1","folded":true}`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			h := t.TempDir()
@@ -175,6 +178,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		NoSavings:            true,
 		UsageOrder:           []string{"kimi", "codex"},
 		PluginPageOrder:      []string{"plugin-b", "plugin-a"},
+		PluginPagesFolded:    true,
+		ProviderGroups:       []settings.ProviderGroup{{ID: "g1", Name: "Relays", Members: []string{"relay"}, Folded: true}},
 		PanelUsageHidden:     []string{"deepseek"},
 		UsageAgentsHidden:    []string{"curl"},
 		UsageCardsHidden:     []string{"stepfun|balance"},
@@ -296,6 +301,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	// the Routing groups page's defaults for every group (groups/defaults)
 	was.GroupSink, was.GroupFirstToken, was.GroupPatience = true, 30, 120
 	was.ConciseOutput = true // Settings › Models › Replies' Concise output, drawn by the gateway settings plugin, sent by its own row alone
+	was.NoSavingsCard = true // a small savings card's ×, settings/savings
 	if err := settings.Save(was); err != nil {
 		t.Fatal(err)
 	}

@@ -370,7 +370,7 @@ var notYet = map[string]string{
 	"POST /api/settings/redact-rule":             S2, // api.go
 	"POST /api/settings/redact-rules":            S2, // api.go
 	"POST /api/settings/reveal":                  W,  // api.go
-	"POST /api/settings/savings":                 S2, // api.go: what the routing groups saved, also turned off from a small card's ×
+	"POST /api/settings/savings":                 S2, // api.go: what the routing groups saved, and its small cards alone, turned off by their ×
 	"POST /api/settings/search-all":              S2, // api.go
 	"POST /api/settings/search-keys":             S2, // api.go
 	"POST /api/settings/search-quota":            S2, // api.go
@@ -521,6 +521,7 @@ var notYet = map[string]string{
 	"POST /api/plugin-pages/image":               W,  // pageimage.go
 	"POST /api/image":                            W,  // pageimage.go: the window's own pictures (Routing's savings card)
 	"POST /api/plugin-pages/arrange":             W,  // pluginpage.go: the sidebar's order of plugin pages, dragged
+	"POST /api/plugin-pages/fold":                W,  // pluginpage.go: the sidebar's Plugins group folded under its heading
 	"POST /api/plugin-pages/options":             W,  // pluginpage.go
 	"POST /api/plugin-pages/read":                W,  // pluginpage.go
 	"GET /api/plugins/agents":                    P,  // plugins.go
@@ -559,6 +560,8 @@ var notYet = map[string]string{
 	"POST /api/page":                             W,  // providers.go
 	"POST /api/partner":                          P,  // providers.go
 	"POST /api/providers/arrange":                W,  // providers.go
+	"POST /api/providers/groups":                 W,  // provgroups.go: the Providers page's own groups, how it shows the list
+	"POST /api/providers/groups/fold":            W,  // provgroups.go: one of them folded or open
 	"POST /api/signin":                           P,  // providers.go
 	"POST /api/signin/{id}/callback":             P,  // providers.go
 	"POST /api/signin/{id}/cancel":               P,  // providers.go

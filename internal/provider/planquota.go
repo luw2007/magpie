@@ -1087,15 +1087,14 @@ func PlanQuotas(ctx context.Context) []SubscriptionQuota {
 			// each key told at its own plan's source: a GLM Coding Plan
 			// key beside a pay-as-you-go one (KeyAccount.Plan)
 			q := p.atKeyPlan(k.Plan)
+			q.setFirst(k)
 			src, ok := planQuotaSourceOf(q)
 			if !ok {
 				continue
 			}
 			user := ""
 			if len(keys) > 1 {
-				if user = k.Name; user == "" {
-					user = Mask(k.Key)
-				}
+				user = KeyShown(k.Name, k.Key)
 			}
 			if wantsCard(ctx, p.ID, user) {
 				jobs = append(jobs, job{q, src, k.Key, user})
@@ -1137,9 +1136,7 @@ func PlanQuotas(ctx context.Context) []SubscriptionQuota {
 			default:
 				q.Plan, q.Windows = plan, ws
 				// what routing goes by, read just now (KeyAllowance)
-				k := j.p
-				k.Key = j.key
-				noteKeyAllowance(k, ws, time.Now())
+				noteKeyAllowance(j.p, ws, time.Now())
 				if strings.HasSuffix(j.src.url, "/api/monitor/usage/quota/limit") && !team { // Zhipu, Z.ai
 					// the plan's term and its resets (#1191), asked together
 					root := zcodeRoot(j.src.url)
@@ -1173,6 +1170,9 @@ func PlanQuotas(ctx context.Context) []SubscriptionQuota {
 		if q != nil {
 			// Set this after keepReading, which can restore a card from disk.
 			q.glmPlan = strings.HasSuffix(jobs[i].src.url, "/api/monitor/usage/quota/limit")
+			if jobs[i].user != "" {
+				q.Key = keyID(jobs[i].key) // the key the card names (SubscriptionQuota.Key)
+			}
 			out = append(out, *q)
 		}
 	}
