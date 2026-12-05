@@ -1309,6 +1309,11 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		// page's row tells a /fast turn (priority) apart (Anotiaww on X)
 		tier := bodyTier(provider.Responses, body)
 		seat := Weighed{ID: "codex", Provider: "openai", Name: "OpenAI", Icon: "openai", Who: who, Kind: "account", Agent: "codex", Model: model}
+		// whose sign-in it is, for the Routing page to find the account's
+		// card on the Usage page by: what is left of it
+		if p, ok := codexRelayedAccount(base, r.Header, on); ok {
+			seat.User = p.Account.User
+		}
 		link := s.titlePrompts.observe(r, body, metadata, kind, start)
 		captureTitle = link != nil && isTitleKind(kind)
 		turn, scan := agentTurnOf(r, kind)
@@ -1512,6 +1517,12 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 				// codexTierTakenOut), as Codex says them
 				provider.CodexRoutingHint(req.Header, body)
 			}
+			// the cookies the account's replies set (codex_cookies.go)
+			cookieAcct := ""
+			if acct, ok := codexRelayedAccount(base, r.Header, on); ok {
+				cookieAcct = codexTurnAccount(acct, req.Header)
+			}
+			sendCodexCookies(req, cookieAcct)
 			// left to the transport, the reply comes back plain for the usage in it
 			req.Header.Del("Accept-Encoding")
 			// a turn to ChatGPT goes zstd-compressed again, as Codex sent it
@@ -1521,6 +1532,9 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			sentUp(r.Context(), sent, len(body))
 			res, err = s.client.Do(req)
 			res = gotDown(r.Context(), res)
+			if err == nil {
+				heardCodexCookies(cookieAcct, req, res)
+			}
 			if err != nil {
 				msg := "OpenAI: " + err.Error()
 				if overload && busyAgain < lastRetries && droppedUnanswered(r.Context(), err) {
@@ -2858,7 +2872,8 @@ func codexMerged(own []any, cached bool) []any {
 	for _, m := range own {
 		if o, ok := m.(map[string]any); ok {
 			slug, _ := o["slug"].(string)
-			if n, most, ok := window(slug); ok {
+			base, _ := o["context_window"].(float64) // decoded backend or cache JSON
+			if n, most, ok := window(slug, int(base)); ok {
 				codexcat.Window(o, n, most)
 			} else {
 				// none the user set: the longest context for every model

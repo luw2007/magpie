@@ -110,6 +110,36 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await here.getAttribute("class"), "rt-gf-mc");
       assert.equal(await here.locator(".mn").textContent(), "Ex");
       assert.equal(await rows.nth(2).locator(".rt-gf-mc .mn").textContent(), await say("In order"));
+      // drawn true: the agent's name on its node's centre (the Routing
+      // page's colour dot is not drawn here), a chip's words on one line
+      // through its middle (no other page's class lifts them), and a chip
+      // with no logo as much room on its left as on its right
+      const geo = await flow.evaluate((f) => {
+        // where the letters are, not their box: a ::before inside the box,
+        // or a box shorter than its line, moves the letters and not the box
+        const box = (e) => {
+          if (e.matches(".ic, svg")) return e.getBoundingClientRect();
+          const r = document.createRange();
+          r.selectNodeContents(e);
+          return r.getBoundingClientRect();
+        };
+        const mid = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+        const src = f.querySelector(".rt-gf-src");
+        const sb = src.getBoundingClientRect();
+        const off = [];
+        for (const k of [...src.children].filter((k) => k.textContent || k.matches("svg"))) off.push(Math.abs(mid(box(k))[0] - mid(sb)[0]));
+        const chips = [...f.querySelectorAll(".rt-gf-mc")].map((c) => {
+          const cb = c.getBoundingClientRect(), ks = [...c.children].filter((k) => !k.matches(".ic"));
+          const first = box(c.firstElementChild), last = box(c.lastElementChild);
+          return { words: ks.map((k) => Math.abs(mid(box(k))[1] - mid(cb)[1])), inside: ks.every((k) => box(k).top >= cb.top && box(k).bottom <= cb.bottom), sides: c.querySelector(".ic") ? 0 : Math.abs((first.left - cb.left) - (cb.right - last.right)) };
+        });
+        return { off, chips };
+      });
+      assert(geo.off.every((d) => d <= 1), `the agent's node off its centre: ${geo.off}`);
+      for (const c of geo.chips) {
+        assert(c.inside && c.words.every((d) => d <= 1.5), `a chip's words off its middle: ${JSON.stringify(c)}`);
+        assert(c.sides <= 1, `a chip with no logo lopsided: ${JSON.stringify(c)}`);
+      }
       // the models' list is folded under it
       const list = view.locator(".rt-gal-models");
       const fold = view.locator("button.rt-gal-sub");
@@ -153,6 +183,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.keyboard.press("Escape");
       await view.locator(".rt-gal-card[data-id=g1]").waitFor();
       await page.waitForFunction(() => window.gf.dataset.gone === "1");
+      assert.deepEqual(errors, []);
+    });
+
+    test(`${engine} ${lang}: a group's page is as wide as the gallery it opened from`, async (t) => {
+      // the owner's window: a card capped at 760px left a third of it blank
+      const { page, view, errors } = await open(t, engine, lang, "wide", { reducedMotion: "reduce", viewport: { width: 1472, height: 900 } });
+      const card = view.locator(".rt-gal-card[data-id=g1]");
+      await card.waitFor();
+      const cards = await view.locator(".rt-gal-cards").boundingBox();
+      await card.click();
+      await view.locator(".rt-gal-detail .rt-gf-rows > li").nth(2).waitFor();
+      const d = await view.locator(".rt-gal-detail").boundingBox();
+      assert(Math.abs(d.x - cards.x) <= 1 && Math.abs(d.x + d.width - (cards.x + cards.width)) <= 1, `the page ${JSON.stringify(d)} spans the gallery ${JSON.stringify(cards)}`);
+      // its rows take the room, inside it
+      for (const b of await view.locator(".rt-gf-rows > li").evaluateAll((ls) => ls.map((l) => l.getBoundingClientRect().toJSON()))) assert(b.right <= d.x + d.width + 0.5 && b.right >= d.x + d.width - 40, `a row ${JSON.stringify(b)} short of or past the card`);
       assert.deepEqual(errors, []);
     });
 

@@ -35,7 +35,9 @@ const groupUsage = `usage:
                                           a model without the one asked is sent its nearest),
                                           family (a tag: magpie visible shows agents families, not each group),
                                           id (what agents pick it as: id=gpt-6-astra drops auto-; the groups
-                                          it is in follow; an agent set to the old id needs setting again),
+                                          it is in follow; agents magpie set on it move to the new id;
+                                          hand-written or model-list selections may need setting again,
+                                          and a running client may need a restart),
                                           effort=auto (the classifier picks each turn's reasoning; needs classifier=),
                                           effort=agent (the agent's again), classifier=<provider/model>|group/<id>
                                           (or several, a,b: b asked when a can't answer),
@@ -45,6 +47,9 @@ const groupUsage = `usage:
                                           classify-prompt="<text>" (your own instructions to the classifier on
                                           telling the intents apart, in place of magpie's; it still answers with
                                           the intent's number; empty keeps magpie's),
+                                          classify-image=yes (the classifier, when it takes images, is shown the
+                                          first image of the message made small, 384 px, sent to its provider;
+                                          classify-image=no, the default, tells it how many there are),
                                           pick=<model> (routing=manual, every request to that one of its models),
                                           review=<model> (the member that checks the others' final answers before
                                           the agent has them, and answers again one it finds wrong; those answers
@@ -614,6 +619,17 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 			// the user's own instructions to the classifier, in place of
 			// magpie's (sloceanxc on X); empty keeps magpie's
 			g.ClassifyPrompt = strings.TrimSpace(v)
+		case "classify-image", "classifyimage", "classifier-image":
+			// the first image of a turn's message shown to the classifier,
+			// made small, when it takes images; no tells it the count
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "yes", "on", "true":
+				g.ClassifyImage = true
+			case "no", "off", "false", "":
+				g.ClassifyImage = false
+			default:
+				err = fmt.Errorf("classify-image=yes (the classifier shown the message's first image, made small, when it takes images) or classify-image=no, not %q", v)
+			}
 		case "fast":
 			// the members sent in their vendor's fast mode, as they are in
 			// the group
@@ -678,7 +694,7 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 				g.Review, err = pickMember(g.Members, v)
 			}
 		default:
-			return fmt.Errorf("unknown field %q (fields: name, note, models, models+, models-, routing, pick, review, stays, context, levels, family, effort, classifier, intent-sure, classify-prompt, fast, weight, listed; magpie group help)", k)
+			return fmt.Errorf("unknown field %q (fields: name, note, models, models+, models-, routing, pick, review, stays, context, levels, family, effort, classifier, intent-sure, classify-prompt, classify-image, fast, weight, listed; magpie group help)", k)
 		}
 		if err != nil {
 			return err
@@ -766,6 +782,9 @@ func groupCmd(args []string) error {
 		if len(rest) == 0 || strings.Contains(rest[0], "=") {
 			return fmt.Errorf("magpie group add <name> models=<m1>[,m2…] [routing=…] [stays=…]\n\n%s", groupUsage)
 		}
+		if err := notFlag(rest[0], "a name"); err != nil {
+			return err
+		}
 		verb := "added"
 		if slices.ContainsFunc(provider.Groups(), func(o provider.Group) bool {
 			return !o.Hidden && strings.EqualFold(o.Name, strings.TrimSpace(rest[0])) && !slices.ContainsFunc(rest[1:], func(kv string) bool { return strings.HasPrefix(kv, "id=") })
@@ -821,6 +840,11 @@ func groupCmd(args []string) error {
 	case "copy", "duplicate", "dup", "clone":
 		if len(rest) < 1 {
 			return fmt.Errorf("magpie group copy <id> [name]")
+		}
+		for _, w := range rest[1:] {
+			if err := notFlag(w, "a name"); err != nil {
+				return err
+			}
 		}
 		src, err := findGroup(rest[0])
 		if err != nil {
@@ -1287,7 +1311,8 @@ func groups() error {
 			model, _ := provider.MemberEffort(id)
 			_, served := servedEntry(names, model)
 			picked := g.Routing == provider.Manual && id == g.Picked()
-			if served && (picked || g.Routing != provider.Manual) {
+			// one switched off in the group is asked no more (#8881)
+			if served && (picked || g.Routing != provider.Manual && !g.IsOff(id)) {
 				ready = true
 			}
 			shown := typedMember(g, id)
@@ -1444,6 +1469,9 @@ func showGroup(g provider.Group) error {
 	}
 	if g.ClassifyPrompt != "" {
 		kv("classify-prompt", g.ClassifyPrompt+muted.Render("  the classifier's instructions, in place of magpie's"))
+	}
+	if g.ClassifyImage {
+		kv("classify-image", "yes"+muted.Render("  the classifier, when it takes images, is shown the message's first image, made small"))
 	}
 	if u := groupUses()[g.ID]; len(u) > 0 {
 		kv("used by", green.Render(strings.Join(u, ", ")))

@@ -36,7 +36,8 @@ const traceKeep = 60
 // Why, a word the Routing page says it by. A Desktop's own call (desktopMove's
 // reasons), Claude Code's tiers (movedClaudeTier, movedClassifier), an
 // agent's configured stand-in (movedStandIn), Codex's last turn's model
-// (movedCodexTurn) and Privacy's unmasked route (movedPrivacy). Without it
+// (movedCodexTurn), a T3 Code thread's side call on the thread's model
+// (movedT3Thread) and Privacy's unmasked route (movedPrivacy). Without it
 // a row read "asked for chatflowsai/claude-opus-5-5 → agentrouter" with
 // nothing to say a title, not the user's turn, was put on the chat's model
 // (Neo on Discord).
@@ -84,6 +85,7 @@ type Route struct {
 	ID            int64        `json:"id"`
 	Time          time.Time    `json:"time"`
 	Agent         string       `json:"agent"`
+	AgentHost     string       `json:"agentHost,omitempty"`     // the app that ran this Codex turn (codexHostOf): t3code, claude
 	ParentSession string       `json:"parentSession,omitempty"` // title helper's explicit originating chat; does not affect routing
 	Session       string       `json:"session,omitempty"`       // the client's session id, never inferred from its model or account
 	TitleLink     *TitleLink   `json:"titleLink,omitempty"`     // digests only; display evidence, never account affinity
@@ -363,8 +365,9 @@ type Weighed struct {
 	Name     string  `json:"name"` // the provider's
 	Icon     string  `json:"icon,omitempty"`
 	Preset   string  `json:"preset,omitempty"`
-	Who      string  `json:"who,omitempty"` // the account, or the key's name or its masked self
-	Kind     string  `json:"kind"`          // "account", "key", or "provider" when it has one
+	Who      string  `json:"who,omitempty"`  // the account, or the key's name or its masked self
+	User     string  `json:"user,omitempty"` // whose a seat Who names by what it is ("Codex's own sign-in"): its Usage card's user
+	Kind     string  `json:"kind"`           // "account", "key", or "provider" when it has one
 	Agent    string  `json:"agent,omitempty"`
 	Plan     string  `json:"plan,omitempty"`
 	Model    string  `json:"model"`
@@ -617,6 +620,11 @@ type Try struct {
 	Reviewed string `json:"reviewed,omitempty"`
 	Rest     *Rest  `json:"rest,omitempty"`  // how long it now sits out; none when it was the last to try
 	Again    int64  `json:"again,omitempty"` // ms waited before it was tried again, the last one left
+	// Passed: it failed with others left, and its provider passes errors
+	// to the agent as they come (provider.Provider.PassErrors): nobody
+	// else was asked and nobody rests for that setting, whatever the
+	// error was
+	Passed bool `json:"passed,omitempty"`
 	// Kept: Again was waited though others were left, because the
 	// conversation is kept on this one for what its vendor cached of it,
 	// so it is asked once more before it moves (keptAgain, jiabubu)
@@ -858,6 +866,12 @@ func (t *trace) changed() {
 func (t *trace) beginFor(req *http.Request, r Route) *Route {
 	r.CallerKey, r.CallerKeyName = callerKeyOf(req.Context())
 	r.Client, r.ClientName, r.ClientFwd = clientOf(req)
+	// a Codex turn another app ran (codexForHost) is Codex's, and the
+	// Routing page names the app beside it: "T3 Code · Codex" apart from
+	// a Codex run on its own (#8590)
+	if r.Agent == "codex" {
+		r.AgentHost = codexHostOf(req.Header)
+	}
 	rt := t.begin(r)
 	noteRoute(req.Context(), rt)
 	return rt

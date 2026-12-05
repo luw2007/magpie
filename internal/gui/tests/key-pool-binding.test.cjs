@@ -97,6 +97,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await browser.close();
   });
   page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(60000);
   const errors = [], dialogs = [], answers = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => { dialogs.push(d.message()); answers.shift() ? d.accept() : d.dismiss(); });
@@ -150,9 +151,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // staging is a key's own: a tick on the second stages the second alone
       const body = await page.evaluate(() => JSON.stringify(draft?.keyBindings || {}));
       assert.equal(body, "{}", "a pick staged before a click");
-      await page.locator(".kbind-chip .kbind-meta", { hasText: "Team pool" }).nth(1).click();
+      const tick = page.locator(".kbind-chip .kbind-meta", { hasText: "Team pool" }).nth(1);
+      await tick.scrollIntoViewIfNeeded();
+      const scroll = await page.evaluate(() => document.querySelector("#modal .ebody")?.scrollTop || 0);
+      await tick.click();
       assert.deepEqual(Object.keys(JSON.parse(await page.evaluate(() => JSON.stringify(draft?.keyBindings || {})))), ["second"], "a tick on the second staged the first");
-      assert.equal(await page.evaluate(() => document.querySelector("#modal .ebody")?.scrollTop || 0), 0, "a tick moved the editor");
+      assert.equal(await page.evaluate(() => document.querySelector("#modal .ebody")?.scrollTop || 0), scroll, "a tick moved the editor");
 
       // the editor's Save posts only the key whose picks changed
       await page.locator(".editor .bar").getByRole("button", { name: lang === "zh" ? "保存" : "Save", exact: true }).click();

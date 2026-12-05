@@ -26,8 +26,11 @@ async function openPane(page, name) {
   const i = PANES.indexOf(name);
   if (i < 0) throw new Error("no routing pane " + name);
   const button = page.locator("#routingTabs .opt").nth(i);
-  await button.waitFor();
-  if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
+  await button.waitFor({ state: "attached" });
+  if ((await button.getAttribute("aria-pressed")) !== "true") {
+    const shown = await button.isVisible() ? button : page.locator('.nav-sub[data-view="routing"] .nav-s').nth(i);
+    await shown.click();
+  }
   await page.waitForFunction((n) => document.querySelectorAll("#routingTabs .opt")[n]?.getAttribute("aria-pressed") === "true", i);
 }
 

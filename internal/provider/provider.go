@@ -81,6 +81,12 @@ type Provider struct {
 	AccessKeyID     string `json:"accessKeyID,omitempty"`
 	SecretAccessKey string `json:"secretAccessKey,omitempty"`
 	SessionToken    string `json:"sessionToken,omitempty"`
+	// KeyAccessKeys is, by stable key ID, the Volcengine access key of the account
+	// a key belongs to, where it isn't AccessKeyID's (keys of several
+	// accounts in one provider): that key's plan is read with it, on a
+	// card of its own (see key_access_key.go). A key not in it is read
+	// with the provider's. Kept, backed up and synced as AccessKeyID is.
+	KeyAccessKeys map[string]KeyAccessKey `json:"keyAccessKeys,omitempty"`
 
 	// Runtime metadata for Key, derived from the selected entry in Keys.
 	KeyName     string   `json:"-"`
@@ -122,6 +128,10 @@ type Provider struct {
 	// reply has been sent: models as agents pick them (provider/model),
 	// tried in order.
 	Fallback []string `json:"fallback,omitempty"`
+	// alone is set on the copy the gateway routes a request that must stay
+	// on this provider (Alone): no fallback, its own or settings', is
+	// tried for it
+	alone bool
 
 	// Routing is how requests spread over the keys or accounts it has on:
 	// "" smart, the first while it has quota to spare, then whichever has
@@ -202,11 +212,15 @@ type Provider struct {
 	// used-up account (a switch off it, becoming its provider for it)
 	// restart it either way: the app greys Send there (8b0132b3d).
 	RestartApp bool `json:"restartApp,omitempty"`
-	// AutoSwitch, on Antigravity CLI's subscription with SwitchOnly, has
-	// magpie sign agy in to the next account with room by itself when the
-	// one it is on runs low (SwitchAgyWhenSpent). Off, the default, agy's
-	// account changes only when the user picks one (#1908).
+	// AutoSwitch, under SwitchOnly, has magpie move Codex's own sign-in to
+	// the next account with room (NextLogin), or sign agy in with
+	// SwitchAgyWhenSpent. Codex defaults on for a configuration saved
+	// before the choice existed; agy defaults off (#1908, #8542).
 	AutoSwitch bool `json:"autoSwitch,omitempty"`
+	// AutoSwitchSet distinguishes an explicit AutoSwitch choice from the
+	// old Codex configuration that had no such choice. It is kept on this
+	// computer with SwitchOnly, and lets false stay off after a restart.
+	AutoSwitchSet bool `json:"autoSwitchSet,omitempty"`
 	// KeepSelf, on a Remote magpie that turned out to be this magpie
 	// (SelfAnswered), keeps it in routing anyway: left alone, such a
 	// provider is left out (SelfLeftOut). It is this computer's own, as
@@ -375,6 +389,14 @@ type Provider struct {
 	// once through DeepSeek's Files API, for a day, and the turns name it
 	// by its file id (gateway's deepseek_files.go, #5407).
 	ImageFilesOff bool `json:"imageFilesOff,omitempty"`
+
+	// Flex, `flex=on`, asks Volcengine Ark's pay as you go at its Flex
+	// tier (在线推理（低优）, ArkFlexTier): service_tier "flex" goes in
+	// every Chat, Responses and Messages request a key of it sends to
+	// /api/v3, unless the request names a tier of its own. Its Coding and
+	// Agent Plan keys go as before; they don't serve it (ark_flex.go,
+	// gateway's ark_flex.go).
+	Flex bool `json:"flex,omitempty"`
 
 	// UpstreamProviders, on a Remote magpie, `upstream-providers=on`, names each
 	// of its models in the agents' lists by the provider serving it on
@@ -593,6 +615,12 @@ type Provider struct {
 	// that ticks a key's own list for it (key_models_refresh.go) leaves
 	// these as the user set them.
 	AccountModelsAll map[string]bool `json:"accountModelsAll,omitempty"`
+	// AccountModelsSeen is, for each account or key in AccountModels, the
+	// models the provider listed when the user saved that list: what its
+	// picker offered. A model in neither is one the vendor added since,
+	// which the list never left out on purpose (see AccountServes). A list
+	// saved before it was kept has none, and is read by release date.
+	AccountModelsSeen map[string][]string `json:"accountModelsSeen,omitempty"`
 	// AccountCaps is, for a subscription, the share (1–99) of its usage
 	// windows each account the user capped is used to at most, by its name
 	// in lower case: past it, routing takes the account for used up until
@@ -889,6 +917,10 @@ type file struct {
 	// successor's API magpie put beside them once (carrySearch), so one
 	// the user removes after that stays removed.
 	SearchesCarried []string `json:"searchesCarried,omitempty"`
+	// QuietSearchesDropped: the search APIs of a provider that acts only
+	// when asked that magpie had put on the list itself were taken off,
+	// once (dropQuietSearches); one the user adds after stays.
+	QuietSearchesDropped bool `json:"quietSearchesDropped,omitempty"`
 	// NoAutoGroups: the user turned off the groups magpie finds on its
 	// own (SetAutoGroups); the groups they made or changed stay.
 	NoAutoGroups bool `json:"noAutoGroups,omitempty"`
@@ -1074,9 +1106,17 @@ func store(f file) error {
 		}
 		return err
 	}
+	// what each group was before this write, for its history
+	histMu.Lock()
+	was, known := storedGroups()
 	if err := writeStored(p, append(b, '\n')); err != nil {
+		histMu.Unlock()
 		return err
 	}
+	if known {
+		recordGroups(was, f.Groups)
+	}
+	histMu.Unlock()
 	pruneIcons(f)
 	// what agents were handed of the catalog may be out of date now
 	catalog.Touched()
@@ -1155,6 +1195,7 @@ func (p Provider) clone() Provider {
 	p.KeyRateFactors = maps.Clone(p.KeyRateFactors)
 	p.EndpointPriceRates = maps.Clone(p.EndpointPriceRates)
 	p.KeyBalanceAuth = maps.Clone(p.KeyBalanceAuth)
+	p.KeyAccessKeys = maps.Clone(p.KeyAccessKeys)
 	p.QuotaGroups = cloneQuotaGroups(p.QuotaGroups)
 	p.AgentAccounts = maps.Clone(p.AgentAccounts)
 	if p.AccountWindowCaps != nil {
@@ -1182,6 +1223,13 @@ func (p Provider) clone() Provider {
 			m[k] = slices.Clone(v)
 		}
 		p.AccountModels = m
+	}
+	if p.AccountModelsSeen != nil {
+		m := make(map[string][]string, len(p.AccountModelsSeen))
+		for k, v := range p.AccountModelsSeen {
+			m[k] = slices.Clone(v)
+		}
+		p.AccountModelsSeen = m
 	}
 	p.RateWindows = slices.Clone(p.RateWindows)
 	p.Addresses = slices.Clone(p.Addresses)
@@ -1228,6 +1276,11 @@ func allProviders() []Provider {
 	// the kept list is every build's: a list of this build's own, which
 	// the accounts are added to and ordered
 	out, picks := slices.Clone(own.own), own.picks
+	if own.timed {
+		// a key whose timed stop is over is on again for every reader at
+		// once, before the next write keeps it so (key_off_until.go)
+		wakeKeysDue(out, offClock())
+	}
 	for _, a := range Accounts() {
 		if _, taken := find(out, a.ID); taken || picks[a.ID].Hidden {
 			continue
@@ -1239,6 +1292,9 @@ func allProviders() []Provider {
 		if a.ID == "antigravity" { // picked before its levels were one model
 			a.Models = antigravityPicks(a.Models)
 		}
+		// a plugin's, picked before its plugin listed them as one model
+		// (plugin_former.go)
+		a = withFormerPicks(a)
 		out = append(out, a)
 	}
 	return ordered(out, own.order)
@@ -1250,6 +1306,9 @@ type ownFile struct {
 	own   []Provider
 	picks map[string]Provider
 	order []string
+	// timed: a key of own is off for a while (keysTimed), so a build
+	// looks for one whose time is up
+	timed bool
 }
 
 // ownStored is ownOf the file, parsed and normalized once until the file
@@ -1264,7 +1323,7 @@ func ownStored() ownFile {
 	if err != nil {
 		f := load()
 		own, picks := ownOf(f)
-		return ownFile{own, picks, f.Order}
+		return ownFile{own, picks, f.Order, keysTimed(own)}
 	}
 	return f
 }
@@ -1275,7 +1334,7 @@ func parseOwn(b []byte) (ownFile, error) {
 		return ownFile{}, err
 	}
 	own, picks := ownOf(f)
-	return ownFile{own, picks, f.Order}, nil
+	return ownFile{own, picks, f.Order, keysTimed(own)}, nil
 }
 
 // ownOf is f's providers of the user's own, and the model picks it keeps
@@ -1314,7 +1373,7 @@ func withPicks(a, pk Provider) Provider {
 func accountSettings(a, pk Provider) Provider {
 	a.PickedFrom, a.Delisted, a.DelistedAt = pk.PickedFrom, pk.Delisted, pk.DelistedAt
 	a.Models, a.Unlisted, a.Off, a.Fallback, a.Routing, a.Affinity, a.KeepLogin, a.KeepLoginAs, a.Contexts, a.Family = pk.Models, pk.Unlisted, pk.Off, pk.Fallback, pk.Routing, pk.Affinity, pk.KeepLogin, pk.KeepLoginAs, pk.Contexts, pk.Family
-	a.SwitchOnly, a.RestartApp, a.AutoSwitch = pk.SwitchOnly, pk.RestartApp, pk.AutoSwitch
+	a.SwitchOnly, a.RestartApp, a.AutoSwitch, a.AutoSwitchSet = pk.SwitchOnly, pk.RestartApp, pk.AutoSwitch, pk.AutoSwitchSet
 	a.Sink, a.NoModels, a.BestInFamily, a.FreeOnly = pk.Sink, pk.NoModels, pk.BestInFamily, pk.FreeOnly
 	a.NativeCompaction = pk.NativeCompaction
 	a.PromptAsWritten = pk.PromptAsWritten
@@ -1324,7 +1383,7 @@ func accountSettings(a, pk Provider) Provider {
 	// Send requests unmasked, the user's for a subscription and a
 	// plugin's provider too (isee1_1 on Discord)
 	a.Unredacted = pk.Unredacted
-	a.Proxy, a.AccountProxies, a.AccountModels, a.AccountModelsAll = pk.Proxy, pk.AccountProxies, pk.AccountModels, pk.AccountModelsAll
+	a.Proxy, a.AccountProxies, a.AccountModels, a.AccountModelsAll, a.AccountModelsSeen = pk.Proxy, pk.AccountProxies, pk.AccountModels, pk.AccountModelsAll, pk.AccountModelsSeen
 	a.AccountCaps, a.AccountWindowCaps, a.AccountWindowAmounts = pk.AccountCaps, pk.AccountWindowCaps, pk.AccountWindowAmounts
 	a.CapStop, a.CapCareful = pk.CapStop, pk.CapCareful
 	a.UseFirst = pk.UseFirst
@@ -1460,7 +1519,21 @@ func Slug(name string) string {
 }
 
 // Save adds or replaces a provider.
-func Save(p Provider) error {
+func Save(p Provider) error { return save(p, false) }
+
+// SavePicks is Save of a provider whose picks (Models) the user has just
+// made, looking at its list as it is now: in an editor, the TUI's toggles
+// or `models=`. The list is kept with them as the list they were picked
+// from (PickedFrom) even when they are the picks saved before. A model
+// listed since and served beside those picks (withNewlyListed), which the
+// editor shows ticked, is then left out when the user unticks it: kept
+// with the old list, it was new again and came back on every Save (Alex
+// on Discord: OpenCode Go's free models, Zen's listed beside them since
+// 12-02, couldn't be unticked). Save of the same picks for anything else
+// (a rename, a proxy) keeps the list they were picked from.
+func SavePicks(p Provider) error { return save(p, true) }
+
+func save(p Provider, picked bool) error {
 	if p.IsVertex() {
 		// Vertex AI takes one API key. Key/KeyID are a runtime view of Keys,
 		// so do not count that view again when its persisted entry is present.
@@ -1504,6 +1577,7 @@ func Save(p Provider) error {
 							p.AccountModels = stableKeySettings([]KeyAccount{old}, p.AccountModels)
 							p.AccountModelsAll = stableKeySettings([]KeyAccount{old}, p.AccountModelsAll)
 							p.AccountProxies = stableKeySettings([]KeyAccount{old}, p.AccountProxies)
+							p.AccountModelsSeen = stableKeySettings([]KeyAccount{old}, p.AccountModelsSeen)
 							p.AccountConcurrency = stableKeySettings([]KeyAccount{old}, p.AccountConcurrency)
 							p.AccountWeights = stableKeySettings([]KeyAccount{old}, p.AccountWeights)
 							p.AccountCaps = stableKeySettings([]KeyAccount{old}, p.AccountCaps)
@@ -1513,6 +1587,7 @@ func Save(p Provider) error {
 							p.KeyOwnBalances = stableKeySettings([]KeyAccount{old}, p.KeyOwnBalances)
 							p.KeyRateFactors = stableKeySettings([]KeyAccount{old}, p.KeyRateFactors)
 							p.KeyBalanceAuth = stableKeySettings([]KeyAccount{old}, p.KeyBalanceAuth)
+							p.KeyAccessKeys = stableKeySettings([]KeyAccount{old}, p.KeyAccessKeys)
 							for agent, ref := range p.AgentAccounts {
 								if strings.EqualFold(ref, keyID(old.Key)) {
 									p.AgentAccounts = maps.Clone(p.AgentAccounts)
@@ -1649,7 +1724,7 @@ func Save(p Provider) error {
 		was = &f.Providers[i]
 	}
 	p.Models, p.Delisted = goneKeptAside(p, was)
-	p.PickedFrom = listedWith(p, was)
+	p.PickedFrom = listedWith(p, was, picked)
 	p.Delisted = delistedWith(p, was)
 	p.DelistedAt = delistedAtWith(p, was)
 	if was != nil {
@@ -1782,7 +1857,8 @@ func delistedAtWith(p Provider, was *Provider) time.Time {
 
 // listedWith is what p.PickedFrom is saved as: none without picks; what was
 // kept with the picks when they are the same picks; and the models listed
-// now when the picks are new, as the user picked them from that list. While
+// now when the picks are new, or made again from the list as it is
+// (picked, SavePicks), as the user picked them from that list. While
 // some picks are set aside, the list is known to be short, so those listed
 // when the picks were saved before are kept too: a model the user saw and
 // left unpicked isn't new when the list that left it out for a while has it
@@ -1792,24 +1868,31 @@ func delistedAtWith(p Provider, was *Provider) time.Time {
 // provider of keys saved before PickedFrom was kept is given it at its next
 // Save, the same picks too, as withNewlyListed serves those picks as they
 // are until it has one (TestLegacyPicksOfEveryModelGetPickedFromAtSave).
-func listedWith(p Provider, was *Provider) []string {
+func listedWith(p Provider, was *Provider, picked bool) []string {
 	if len(p.Models) == 0 {
 		return nil
 	}
+	// the same picks, saved for something else: the list they were
+	// picked from stays (picked: made just now, from the list as it is,
+	// SavePicks)
 	same := was != nil && slices.Equal(normalModels(was.Models), normalModels(p.Models))
-	if same && was.PickedFrom != nil {
+	if same && !picked && was.PickedFrom != nil {
 		return was.PickedFrom
 	}
 	from := p
 	if q, err := Find(p.ID); err == nil {
 		from = *q // with its account, whose list it is
 	}
-	if same && (from.Account != nil || p.Account != nil) {
+	if same && !picked && (from.Account != nil || p.Account != nil) {
 		return was.PickedFrom // a subscription keeps the date rule
 	}
 	var ids []string
 	for _, m := range from.Available() {
 		ids = append(ids, m.ID)
+	}
+	if same && len(ids) == 0 {
+		// no list read now says nothing of what the user saw
+		return was.PickedFrom
 	}
 	if was != nil && len(ids) > 0 && len(delistedWith(p, was)) > 0 {
 		for _, id := range was.PickedFrom {
@@ -1901,6 +1984,9 @@ func AddCopy(p Provider, from string) (string, error) {
 		// each key's own, likewise
 		if p.KeyBalanceAuth == nil {
 			p.KeyBalanceAuth = maps.Clone(src.KeyBalanceAuth)
+		}
+		if p.KeyAccessKeys == nil {
+			p.KeyAccessKeys = maps.Clone(src.KeyAccessKeys)
 		}
 	}
 	// the access key as the copy's editor showed it: the form sends its ID
@@ -2273,16 +2359,15 @@ func normalize(p Provider) Provider {
 	if p.Account == nil {
 		p.AccountModels = stableKeySettings(p.Keys, p.AccountModels)
 	}
-	p.AccountModelsAll = normalModelsAll(p.AccountModelsAll, p.AccountModels)
+	p.AccountModelsAll = normalModelsAll(p.AccountModelsAll, nil)
+	p.AccountModelsSeen = normalAccountModels(p.AccountModelsSeen)
 	if p.Account == nil {
 		p.AccountModelsAll = stableKeySettings(p.Keys, p.AccountModelsAll)
-		for ref := range p.AccountModelsAll {
-			if p.AccountModels[ref] != nil {
-				delete(p.AccountModelsAll, ref)
-			}
-		}
+		p.AccountModelsSeen = stableKeySettings(p.Keys, p.AccountModelsSeen)
 		p.AccountProxies = stableKeySettings(p.Keys, p.AccountProxies)
 	}
+	p.AccountModelsAll = normalModelsAll(p.AccountModelsAll, p.AccountModels)
+	p.AccountModelsSeen = normalModelsSeen(p.AccountModelsSeen, p.AccountModels)
 	p.AccountCaps = normalAccountCaps(p.AccountCaps)
 	p.AccountWindowCaps = normalWindowCaps(p.AccountWindowCaps)
 	p.AccountWindowAmounts = normalWindowAmounts(p.AccountWindowAmounts)
@@ -2329,6 +2414,7 @@ func normalize(p Provider) Provider {
 		}
 	}
 	p.KeyBalanceAuth = normalKeyBalanceAuth(p.KeyBalanceAuth, p)
+	p.KeyAccessKeys = normalKeyAccessKeys(p.KeyAccessKeys, p)
 	p.QuotaGroups = normalQuotaGroups(p.QuotaGroups)
 	if TopUpRateOK(p.TopUpRate) != "" {
 		p.TopUpRate = 0
@@ -2491,6 +2577,9 @@ func normalize(p Provider) Provider {
 	if p.Responses == "" && strings.HasSuffix(p.Chat, "/openai/v1") && p.IsBedrock() {
 		p.Responses = p.Chat
 	}
+	// and a Mistral provider saved before the preset had its Responses
+	// API, where its chat completions are (mistral_responses.go)
+	p.mistralResponsesFilled()
 	// Azure OpenAI's resource, however its endpoint was pasted, is asked
 	// on its v1 API, chat completions and Responses both (azure.go)
 	p.azureEndpoints()
@@ -2520,14 +2609,18 @@ func normalize(p Provider) Provider {
 		// a region's own key page goes with its endpoints (Qianfan's pay
 		// as you go makes its keys on the IAM page, the plans at the
 		// plan console), and its own docs and catalog (Tencent Cloud's
-		// TokenHub, models.dev's tencent-tokenhub, beside its plan's none)
+		// TokenHub, models.dev's tencent-tokenhub, beside China's
+		// tencent-token-plan)
 		if r := p.regionOf(pr); r != nil {
 			p.KeysURL = cmp.Or(r.KeysURL, p.KeysURL)
 			p.Website = cmp.Or(r.Website, p.Website)
 			// the catalog follows the region unless the user gave one
-			// of their own: the preset's or a region's is magpie's
+			// of their own: the preset's or a region's is magpie's, and
+			// so are Z.ai's from before it read its own dollar prices
+			// (#8599), Zhipu's yuan catalog alone
+			oldZai := p.Preset == "zai" && (p.Catalog == "zhipuai" || p.Catalog == "zai-coding-plan, zhipuai")
 			if slices.ContainsFunc(pr.Regions, func(x Region) bool { return x.Catalog != "" }) &&
-				(p.Catalog == pr.Catalog || slices.ContainsFunc(pr.Regions, func(x Region) bool { return x.Catalog == p.Catalog })) {
+				(oldZai || p.Catalog == pr.Catalog || slices.ContainsFunc(pr.Regions, func(x Region) bool { return x.Catalog == p.Catalog })) {
 				p.Catalog = cmp.Or(r.Catalog, pr.Catalog)
 			}
 		}
@@ -2673,6 +2766,10 @@ func (p Provider) Base(proto Protocol) string {
 	case Responses:
 		if p.Account != nil {
 			return p.Responses
+		}
+		// Mistral's, for a Studio key alone (mistral_responses.go)
+		if p.mistralResponsesHeld() {
+			return ""
 		}
 		return openAIBase(p.Responses)
 	case Anthropic:
@@ -3073,6 +3170,49 @@ func HostOf(u string) string {
 		u = u[:i]
 	}
 	return strings.ToLower(u)
+}
+
+// UpstreamOrigin is the scheme://host[:port] every endpoint p is sent to shares,
+// for a middleware's onProvider to tell where a try goes whatever the
+// provider is called (#8519). It carries no userinfo, path, query or
+// fragment, so nothing a URL can hold a secret in. It is "" when p's
+// protocols go to different hosts (the try's protocol isn't chosen yet
+// when onProvider runs), for a plugin, whose transport is its own, and
+// when a base isn't an http(s) URL.
+func (p Provider) UpstreamOrigin() string {
+	if p.IsPlugin() {
+		return ""
+	}
+	origin := ""
+	for pr := range p.speaking {
+		o := urlOrigin(p.Base(pr))
+		if o == "" || origin != "" && o != origin {
+			return ""
+		}
+		origin = o
+	}
+	return origin
+}
+
+// urlOrigin is u's lower-cased scheme://host[:port], an IPv6 host in
+// brackets; "" when u isn't an http(s) URL with a host.
+func urlOrigin(u string) string {
+	v, err := url.Parse(strings.TrimSpace(u))
+	if err != nil || v.Hostname() == "" {
+		return ""
+	}
+	scheme := strings.ToLower(v.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(v.Hostname())
+	if port := v.Port(); port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return scheme + "://" + host
 }
 
 // Mask hides all but the ends of a secret.

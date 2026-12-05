@@ -196,12 +196,12 @@ func MirrorConfiguration(ps []Provider, gs []Group, sources []UsageSource, pools
 			h := here[i]
 			preserveBackupKeys(&p, h, keyed)
 			p.KeepLogin, p.KeepLoginAs, p.SwitchOnly, p.RestartApp = h.KeepLogin, h.KeepLoginAs, h.SwitchOnly, h.RestartApp
-			p.KeepSelf, p.AutoSwitch = h.KeepSelf, h.AutoSwitch
+			p.KeepSelf, p.AutoSwitch, p.AutoSwitchSet = h.KeepSelf, h.AutoSwitch, h.AutoSwitchSet
 		} else {
 			p.KeepLoginAs = "" // an account signed in on the other computer
 			p.KeepSelf = false // kept on the other computer, of a magpie that isn't this one
-			// agy's sign-in here is switched by itself only on a word given here
-			p.AutoSwitch = false
+			// automatic switching is turned on here only by a word given here
+			p.AutoSwitch, p.AutoSwitchSet = false, false
 		}
 		f.Providers = append(f.Providers, p)
 	}
@@ -300,6 +300,17 @@ func preserveBackupKeys(p *Provider, h Provider, keyed bool) {
 					p.KeyBalanceAuth = make(map[string]KeyBalanceAuth)
 				}
 				p.KeyBalanceAuth[id] = a
+			}
+		}
+	}
+	if p.KeyAccessKeys == nil && len(retained) > 0 {
+		auth := stableKeySettings(h.Keys, h.KeyAccessKeys)
+		for id, a := range auth {
+			if retained[strings.ToLower(id)] {
+				if p.KeyAccessKeys == nil {
+					p.KeyAccessKeys = make(map[string]KeyAccessKey)
+				}
+				p.KeyAccessKeys[id] = a
 			}
 		}
 	}

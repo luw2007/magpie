@@ -24,7 +24,7 @@ var settingFields = []string{
 	// models
 	"ListOff", "Models", "NoModels", "BestInFamily", "FreeOnly", "PickedFrom", "Delisted", "DelistedAt",
 	"RefreshEvery", "AutoInclude", "Unlisted", "HiddenDrawers", "HiddenVideomakers", "Contexts", "Family",
-	"AccountModels", "AccountModelsAll",
+	"AccountModels", "AccountModelsAll", "AccountModelsSeen",
 	"DecideModel",
 	// on or off
 	"Off",
@@ -39,7 +39,7 @@ var settingFields = []string{
 	"RateReadHours", "KeyRateFactors", "EndpointPriceRates", "BalanceURL", "BalancePath", "BalanceMethod", "QuotaGroups", "NoBalanceProbe", "BalanceToken",
 	"KeyBalanceAuth",
 	// requests
-	"Headers", "ExtraBody", "ReplyHeaders", "PassHeaders", "Searches", "CodexAsSent", "ImageFilesOff",
+	"Headers", "ExtraBody", "ReplyHeaders", "PassHeaders", "Searches", "CodexAsSent", "ImageFilesOff", "Flex",
 	"UpstreamProviders", "PromptAsWritten", "AdditionalTools", "AdditionalToolsOff", "PassErrors", "StreamOff", "Patience",
 	"Socket", "NativeCompaction", "MagpieUserAgent", "PinUpstream", "Unredacted",
 	// the connection

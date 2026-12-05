@@ -38,6 +38,7 @@ function serve(lang, posts, takes) {
     if (url.pathname === "/api/state") return json(state);
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/providers") return json(providers());
+    if (url.pathname === "/api/usage/sources" || url.pathname === "/api/usage/pools") return json([]);
     if (url.pathname.startsWith("/api/keys/")) {
       posts.push({ path: url.pathname, ...JSON.parse(route.request().postData() || "{}") });
       return json(providers());

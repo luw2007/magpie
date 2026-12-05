@@ -104,6 +104,9 @@ type Quota struct {
 	AsOf          *time.Time `json:"asOf,omitempty"` // the cached reading's time, nil for a new one
 	// ReadDeferred says no request was made this time, rather than one failed.
 	ReadDeferred bool `json:"readDeferred,omitempty"`
+	// ReadWhenAsked: AsOf is the reading the user last asked for
+	// (SubscriptionQuota's)
+	ReadWhenAsked bool `json:"readWhenAsked,omitempty"`
 	// ReadError is why the reading AsOf stands in for failed.
 	ReadError string `json:"readError,omitempty"`
 	// ReadAt is when the windows or balance shown were read, nil when not
@@ -143,7 +146,12 @@ type QuotaSpan struct {
 	Used      float64    `json:"used"`
 	Remaining float64    `json:"remaining"`
 	ResetsAt  *time.Time `json:"resetsAt,omitempty"`
-	Display   string     `json:"display,omitempty"` // the vendor's own count, "1.2k / 3k"
+	// NotReadSince: the window has started again at this reset since the
+	// reading kept for it was made, and nothing has read it since
+	// (QuotaWindow.NotReadSince). Used is then 0 and Remaining 100 as
+	// routing goes by, not a reading.
+	NotReadSince *time.Time `json:"notReadSince,omitempty"`
+	Display      string     `json:"display,omitempty"` // the vendor's own count, "1.2k / 3k"
 	// Text: the window is its Display alone, Used and Remaining no
 	// reading (QuotaWindow.Text)
 	Text bool `json:"text,omitempty"`
@@ -180,6 +188,11 @@ type QuotaSpan struct {
 	// (QuotaWindow.Aside): WorkBuddy's plan and extra credits beside its
 	// Total credits, which does
 	Aside bool `json:"aside,omitempty"`
+	// Credits: the account goes on past the window once it is used up, on
+	// credits it holds (QuotaWindow.Credits): a ChatGPT account's bought
+	// credits, a Kiro account's bonus credits. Used at 100 then doesn't
+	// mean the account has stopped.
+	Credits bool `json:"credits,omitempty"`
 	// Group: a quota group the user named on a custom provider
 	// (QuotaWindow.Group); its name is theirs, not a window's to translate
 	Group bool `json:"group,omitempty"`
@@ -232,18 +245,17 @@ func quotaReport(subs, plans, balances []SubscriptionQuota, now time.Time) []Quo
 			if kind == "subscription" && q.Balance != "" && len(q.Windows) == 0 {
 				kind = "balance"
 			}
-			r := Quota{Provider: q.Provider, Name: q.Name, Kind: kind, Plan: q.Plan, User: q.User, AsOf: q.AsOf, ReadAt: q.ReadAt, ReadDeferred: q.ReadDeferred, ReadError: q.ReadError,
-				Windows: []QuotaSpan{}, Balance: q.Balance, BalanceSplit: q.BalanceSplit, SharedBalance: q.SharedBalance, Error: q.Error, Until: q.Until, Renew: q.Renew, Resets: q.Resets, ResetsUsed: q.ResetsUsed, From: q.From, Alias: q.Alias, Seat: q.Seat}
+			r := Quota{Provider: q.Provider, Name: q.Name, Kind: kind, Plan: q.Plan, User: q.User, AsOf: q.AsOf, ReadAt: q.ReadAt, ReadDeferred: q.ReadDeferred, ReadWhenAsked: q.ReadWhenAsked, ReadError: q.ReadError,
+				Windows: []QuotaSpan{}, Balance: q.Balance, BalanceSplit: q.BalanceSplit, SharedBalance: q.SharedBalance, Error: q.Error, Until: q.Until, Renew: q.Renew, Resets: q.Resets, ResetsUsed: q.ResetsUsed, Actions: q.Actions, From: q.From, Alias: q.Alias, Seat: q.Seat}
 			r.PoolRef, r.SourceRef, r.AccountID = q.PoolRef, q.SourceRef, q.AccountID
 			r.KeyRefs, r.DisplayName, r.Status = q.KeyRefs, q.DisplayName, quotaStatus(q, now)
 			r.LoadPercent = q.LoadPercent
-			r.Actions = q.Actions
 			// a pool's own windows stand in for the models' drawing on it,
 			// as the usage page shows them
 			for _, w := range PooledWindows(q.Windows) {
-				s := QuotaSpan{Unlimited: w.Unlimited, Name: w.Name, Used: w.Used, Remaining: max(0, 100-w.Used), ResetsAt: w.ResetsAt, Display: w.Display, Text: w.Text, Lane: w.Lane,
+				s := QuotaSpan{Unlimited: w.Unlimited, Name: w.Name, Used: w.Used, Remaining: max(0, 100-w.Used), ResetsAt: w.ResetsAt, NotReadSince: w.NotReadSince, Display: w.Display, Text: w.Text, Lane: w.Lane,
 					Amount: w.Amount, Limit: w.Limit, Unit: w.Unit, Pool: w.Pool, RunsOutAt: w.RunsOutAt, RunsOut: w.RunsOut, Outlasts: w.Outlasts, Balance: w.Balance,
-					Spent: w.Spent, SpentSince: w.SpentSince, Holds: w.Holds, HoldsWhy: w.HoldsWhy, Aside: w.Aside, Group: w.Group}
+					Spent: w.Spent, SpentSince: w.SpentSince, Holds: w.Holds, HoldsWhy: w.HoldsWhy, Aside: w.Aside, Credits: w.Credits, Group: w.Group}
 				if s.ResetsAt == nil && w.ResetSecs > 0 {
 					t := now.Add(time.Duration(w.ResetSecs) * time.Second)
 					s.ResetsAt = &t

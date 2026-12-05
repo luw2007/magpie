@@ -33,7 +33,7 @@ func TestSpendCapCmd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p.KeySpendCap(provider.KeyID("k1"))
+		return p.KeySpendCap(p.AccountID())
 	}
 	if err := providerCmd([]string{"provider", "spend-cap", "relay", "Team", "20"}); err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestSpendCapCmdInYuan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, ok := p.KeySpendCap(provider.KeyID("k1"))
+	c, ok := p.KeySpendCap(p.AccountID())
 	if !ok || c.CNY == nil || *c.CNY != 72 || math.Abs(c.USD-10) > 1e-9 || c.Rate != 7.2 || c.Period != provider.SpendDay {
 		t.Fatalf("a cap in yuan: %+v %v", c, ok)
 	}

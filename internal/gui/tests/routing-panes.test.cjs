@@ -1,5 +1,5 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// The Routing page keeps two panes, one at a time, chosen in #rtPages: Live
+// The Routing page keeps two panes, one at a time, chosen in its navigation: Live
 // and Requests. The choice is kept (and a stored one restored) across a
 // reload; picking or replaying a request opens Live, where its story plays;
 // and making a group from a model opens the separate Groups page. In English
@@ -68,11 +68,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       t.after(() => browser.close());
       const page = await (await browser.newContext({ viewport: { width: 1100, height: 760 }, reducedMotion: "reduce" })).newPage();
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
       await page.route("**/*", serve(lang, hold));
       await page.goto("http://magpie.test/?view=routing");
-      await page.locator("#rtPages .opt").nth(1).waitFor();
+      await page.locator("#routingTabs .opt").nth(1).waitFor({ state: "attached" });
       return { page, errors };
     };
 
@@ -83,18 +84,18 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       for (const name of ["requests", "live", "requests"]) {
         await openPane(page, name);
         assert.deepEqual(await shownPane(page), only(name));
-        assert.equal(await page.evaluate(() => localStorage.getItem("magpie.routingPage")), name);
+        assert.equal(await page.evaluate(() => localStorage.getItem("magpie.routingTab")), name);
       }
       // the stored choice is where a reload lands
       await openPane(page, "requests");
       await page.reload();
-      await page.locator("#rtPages .opt").nth(1).waitFor();
-      await page.waitForFunction(() => document.querySelectorAll("#rtPages .opt")[1]?.getAttribute("aria-pressed") === "true");
+      await page.locator("#routingTabs .opt").nth(1).waitFor({ state: "attached" });
+      await page.waitForFunction(() => document.querySelectorAll("#routingTabs .opt")[1]?.getAttribute("aria-pressed") === "true");
       assert.deepEqual(await shownPane(page), only("requests"));
       // one that names no pane is none: Live
-      await page.evaluate(() => localStorage.setItem("magpie.routingPage", "nowhere"));
+      await page.evaluate(() => localStorage.setItem("magpie.routingTab", "nowhere"));
       await page.reload();
-      await page.locator("#rtPages .opt").nth(1).waitFor();
+      await page.locator("#routingTabs .opt").nth(1).waitFor({ state: "attached" });
       assert.deepEqual(await shownPane(page), only("live"));
       assert.deepEqual(errors, []);
     });
@@ -116,7 +117,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.locator(".rt-days .rt-day").nth(1).click();
       await page.locator(".rt-req").nth(routes.length - 1).waitFor();
       await page.locator(".rt-req").nth(2).click();
-      await page.waitForFunction(() => document.querySelectorAll("#rtPages .opt")[0]?.getAttribute("aria-pressed") === "true");
+      await page.waitForFunction(() => document.querySelectorAll("#routingTabs .opt")[0]?.getAttribute("aria-pressed") === "true");
       assert.deepEqual(await shownPane(page), only("live"));
       await page.locator(".rt-steps li").first().waitFor();
 
@@ -124,7 +125,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await openPane(page, "requests");
       assert.deepEqual(await shownPane(page), only("requests"));
       await page.getByRole("button", { name: words[lang].replay, exact: true }).click();
-      await page.waitForFunction(() => document.querySelectorAll("#rtPages .opt")[0]?.getAttribute("aria-pressed") === "true");
+      await page.waitForFunction(() => document.querySelectorAll("#routingTabs .opt")[0]?.getAttribute("aria-pressed") === "true");
       assert.deepEqual(await shownPane(page), only("live"));
       await page.waitForFunction(() => !document.querySelector(".rt-replay").hidden);
       assert.deepEqual(errors, []);

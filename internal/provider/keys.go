@@ -17,9 +17,15 @@ import (
 
 // KeyAccount is a persisted credential with an identity independent of its secret.
 type KeyAccount struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name,omitempty"`
-	Key      string   `json:"key"`
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+	Key  string `json:"key"`
+	// OffUntil is when a key turned off for a while is used again by
+	// itself, RFC 3339 (key_off_until.go); "" for one off until turned on
+	// again. A string, as an account's is: one that doesn't read is due.
+	OffUntil string `json:"offUntil,omitempty"`
+	// Protocol, when set, is the only one the key works with: some relays
+	// give out one key for Anthropic and another for OpenAI. Empty is any.
 	Protocol Protocol `json:"protocol,omitempty"`
 	Off      bool     `json:"off,omitempty"`
 	PoolRefs []string `json:"poolRefs,omitempty"`
@@ -36,16 +42,21 @@ type KeyAccount struct {
 }
 
 type KeyInfo struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name,omitempty"`
-	Masked   string   `json:"masked"`
-	Active   bool     `json:"active"`
-	On       bool     `json:"on"`
-	Protocol Protocol `json:"protocol,omitempty"`
+	ID     string `json:"id"` // stable identity, to name it in a switch
+	Name   string `json:"name,omitempty"`
+	Masked string `json:"masked"`
+	Active bool   `json:"active"` // the first, where requests go
+	On     bool   `json:"on"`     // in use: the first, or next in line
+	// OffUntil is when a key stopped for a while is used again by itself;
+	// nil while it is on, or off until turned on again.
+	OffUntil *time.Time `json:"offUntil,omitempty"`
+
+	Protocol Protocol `json:"protocol,omitempty"` // the only one it works with
 	PoolRefs []string `json:"poolRefs,omitempty"`
 	Models   []string `json:"models,omitempty"`
-	Weight   int      `json:"weight,omitempty"`
-	Plan     string   `json:"plan,omitempty"`
+	Weight   int      `json:"weight,omitempty"` // its share when routing is Weighted
+	Plan     string   `json:"plan,omitempty"`   // its plan's region id, "" for the provider's
+
 	// Rest is why the gateway passes it over now, after a failure, and
 	// until when; nil while it takes requests.
 	Rest *KeyRest `json:"rest,omitempty"`
@@ -69,6 +80,10 @@ type KeyInfo struct {
 	// BalanceAuth is the balance query of its own account, where it isn't
 	// the provider's (key_balance_auth.go); nil with none.
 	BalanceAuth *KeyBalanceAuthInfo `json:"balanceAuth,omitempty"`
+	// AccessKey is the access key of its own account its plan is read
+	// with, where it isn't the provider's (key_access_key.go); nil with
+	// none.
+	AccessKey *KeyAccessKeyInfo `json:"accessKey,omitempty"`
 }
 
 // KeySpend is a key's spend cap as its row tells it: the cap, what magpie
@@ -315,16 +330,18 @@ func (p Provider) KeyList() []KeyInfo {
 	var out []KeyInfo
 	for _, k := range p.Keys {
 		out = append(out, KeyInfo{
-			ID:       k.ID,
-			Name:     k.Name,
-			Masked:   Mask(k.Key),
-			Active:   k.ID == p.KeyID,
-			On:       !k.Off,
-			Protocol: k.Protocol,
-			PoolRefs: k.PoolRefs,
-			Models:   k.Models,
-			Weight:   k.Weight,
-			Plan:     k.Plan,
+			ID:          k.ID,
+			Name:        k.Name,
+			Masked:      Mask(k.Key),
+			Active:      k.ID == p.KeyID,
+			On:          !k.Off,
+			Protocol:    k.Protocol,
+			PoolRefs:    k.PoolRefs,
+			Models:      k.Models,
+			Weight:      k.Weight,
+			Plan:        k.Plan,
+			OffUntil:    keyOffUntil(k),
+			AccessKey:   p.keyAccessKeyInfo(k.Key),
 			BalanceAuth: p.keyBalanceAuthInfo(k.Key),
 		})
 	}
@@ -655,19 +672,29 @@ func KeyOf(id, ref string) (string, error) {
 func UseKey(id, ref string) error {
 	return editKey(id, ref, func(p *Provider, i int) error {
 		k := p.Keys[i]
-		k.Off = false
+		k.Off, k.OffUntil = false, ""
 		copy(p.Keys[1:i+1], p.Keys[:i])
 		p.Keys[0] = k
 		return nil
 	})
 }
 
-func SetKeyOn(id, ref string, on bool) error {
+// SetKeyOn turns a key on or off. The last key that's on stays on. Either
+// way a time it was off until is gone: on is on, off is off until turned
+// on again (SetKeyOffFor).
+func SetKeyOn(id, ref string, on bool) error { return setKeyOn(id, ref, on, "") }
+
+// setKeyOn is SetKeyOn, the key turned off until the time until (RFC 3339)
+// when there is one.
+func setKeyOn(id, ref string, on bool, until string) error {
 	return editKey(id, ref, func(p *Provider, i int) error {
 		if !on && !p.Keys[i].Off && len(p.KeysOn()) == 1 {
 			return errors.New("that's the only key in use; turn another on first")
 		}
-		p.Keys[i].Off = !on
+		p.Keys[i].Off, p.Keys[i].OffUntil = !on, ""
+		if !on {
+			p.Keys[i].OffUntil = until
+		}
 		return nil
 	})
 }

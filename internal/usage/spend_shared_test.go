@@ -15,7 +15,8 @@ import (
 // A's calls came over with usage sync, so B must show the same deduction.
 func TestTypedBalanceCountsSyncedUsage(t *testing.T) {
 	spendHome(t)
-	key := provider.KeyID("sk-a")
+	saved, _ := provider.Find("relay")
+	key := saved.AccountID()
 	// B serves nothing itself: the local spend the balance used to read is 0.
 	old := provider.KeySpent
 	provider.KeySpent = func(string, time.Time) float64 { return 0 }
@@ -57,7 +58,8 @@ func TestTypedBalanceCountsSyncedUsage(t *testing.T) {
 // showing the whole typed balance would repeat the stale balance of #8491.
 func TestTypedBalanceUnreadableSyncedUsageIsUnknown(t *testing.T) {
 	spendHome(t)
-	key := provider.KeyID("sk-a")
+	saved, _ := provider.Find("relay")
+	key := saved.AccountID()
 	old := provider.KeySpent
 	provider.KeySpent = func(string, time.Time) float64 { return 0 }
 	t.Cleanup(func() { provider.KeySpent = old })
@@ -85,7 +87,8 @@ func TestTypedBalanceUnreadableSyncedUsageIsUnknown(t *testing.T) {
 // them changed.
 func TestTypedBalanceSyncedDaysReadOnce(t *testing.T) {
 	spendHome(t)
-	key := provider.KeyID("sk-a")
+	saved, _ := provider.Find("relay")
+	key := saved.AccountID()
 	old := provider.KeySpent
 	provider.KeySpent = func(string, time.Time) float64 { return 0 }
 	t.Cleanup(func() { provider.KeySpent = old })

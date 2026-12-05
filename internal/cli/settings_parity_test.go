@@ -180,76 +180,88 @@ const (
 
 // cliForRoute is the command that does what a route does, as `magpie …`.
 var cliForRoute = map[string]string{
-	"GET /api/claude/screens":              "magpie claude-code screen",
-	"GET /api/agent-models/{id}":           "magpie models",
-	"GET /api/settings":                    "magpie settings list",
-	"POST /api/settings":                   "magpie settings set",
-	"POST /api/settings/account-discovery": "magpie accounts discovery",
-	"POST /api/settings/search-api":        "magpie search",
-	"POST /api/settings/search-key":        "magpie search",
-	"POST /api/settings/search-count":      "magpie search count",
-	"POST /api/settings/update-mirror":     "magpie update mirror",
-	"POST /api/sync":                       "magpie sync",
-	"GET /api/artifacts":                   "magpie artifacts",
-	"POST /api/artifacts/delete":           "magpie artifacts delete",
-	"POST /api/artifacts/share":            "magpie artifacts share",
-	"POST /api/artifacts/unshare":          "magpie artifacts unshare",
-	"POST /api/artifacts/owner-link":       "magpie artifacts open-shared",
-	"GET /api/davsync":                     "magpie webdav",
-	"POST /api/backup/export":              "magpie backup",
-	"POST /api/backup/import":              "magpie restore",
-	"GET /api/datafolder":                  "magpie data",
-	"POST /api/datafolder/{action}":        "magpie data move",
-	"POST /api/davsync/{action}":           "magpie webdav",
-	"GET /api/caller-keys":                 "magpie gateway-key list",
-	"POST /api/caller-keys/{action}":       "magpie gateway-key",
-	"GET /api/caller-keys/account-windows": "magpie quota", // the windows `gateway-key limit <id> account` takes
-	"GET /api/account-groups":              "magpie gateway-key groups",
-	"POST /api/account-groups/{action}":    "magpie gateway-key groups",
-	"GET /api/groups":                      "magpie groups",
-	"POST /api/groups/{action}":            "magpie group",
-	"GET /api/import/{id}":                 "magpie import",
-	"GET /api/settings/https":              "magpie https",
-	"POST /api/settings/https":             "magpie https on",
-	"POST /api/settings/lan":               "magpie lan on",
-	"POST /api/settings/https/ca":          "magpie https ca",
-	"POST /api/settings/https/import":      "magpie https import",
-	"POST /api/settings/https/remove":      "magpie https remove",
-	"POST /api/settings/mtls":              "magpie mtls on",
-	"POST /api/settings/mtls/issue":        "magpie mtls issue",
-	"POST /api/settings/mtls/revoke":       "magpie mtls revoke",
-	"GET /api/library":                     "magpie library",
-	"GET /api/library/native":              "magpie library native",
-	"POST /api/library/{what}/{action}":    "magpie library",
-	"GET /api/plugins":                     "magpie plugin",
-	"POST /api/plugins/{op}":               "magpie plugin",
-	"GET /api/login/usage":                 "magpie quota",
-	"GET /api/providers":                   "magpie providers",
-	"POST /api/provider/{action}":          "magpie provider",
-	"POST /api/providers/delete":           "magpie provider rm",
-	"GET /api/sessions/reads":              "magpie sessions read",
-	"POST /api/sessions/reads":             "magpie sessions read",
-	"GET /api/sessions":                    "magpie sessions",
-	"GET /api/sessions/said":               "magpie sessions search",
-	"GET /api/sessions/transcript":         "magpie sessions show",
-	"POST /api/uninstall":                  "magpie uninstall",
-	"GET /api/usage":                       "magpie usage",
-	"GET /api/usage/quotas":                "magpie quota",
-	"GET /api/usage/quotas/history":        "magpie quota history",
-	"POST /api/usage/plugin-action":        "magpie quota action",
-	"GET /api/usage/requests.csv":          "magpie usage --csv",
-	"POST /api/usage/workbuddy-checkin":    "magpie accounts checkin",
-	"GET /api/update":                      "magpie update check",
-	"POST /api/update/check":               "magpie update check",
-	"POST /api/settings/agent-compact":     "magpie model compact",
-	"POST /api/settings/agent-compact-pct": "magpie model compact-pct",
-	"POST /api/settings/agent-contexts":    "magpie model window",
-	"POST /api/settings/agent-suffix":      "magpie model suffix",
-	"POST /api/settings/context-cap":       "magpie model context-cap",
-	"POST /api/settings/context-cap-mode":  "magpie model context-cap",
-	"POST /api/update/install":             "magpie update",
-	"GET /api/model-price":                 "magpie model price",
-	"POST /api/model-price":                "magpie model price",
+	"GET /api/claude/screens":               "magpie claude-code screen",
+	"GET /api/agent-models/{id}":            "magpie models",
+	"POST /api/agents/uninstall/{id}":       "magpie agents uninstall",
+	"GET /api/settings":                     "magpie settings list",
+	"POST /api/settings":                    "magpie settings set",
+	"POST /api/settings/account-discovery":  "magpie accounts discovery",
+	"POST /api/settings/search-api":         "magpie search",
+	"POST /api/settings/search-key":         "magpie search",
+	"POST /api/settings/search-count":       "magpie search count",
+	"POST /api/settings/update-mirror":      "magpie update mirror",
+	"POST /api/sync":                        "magpie sync",
+	"GET /api/artifacts":                    "magpie artifacts",
+	"POST /api/artifacts/delete":            "magpie artifacts delete",
+	"POST /api/artifacts/share":             "magpie artifacts share",
+	"POST /api/artifacts/unshare":           "magpie artifacts unshare",
+	"POST /api/artifacts/owner-link":        "magpie artifacts open-shared",
+	"GET /api/davsync":                      "magpie webdav",
+	"POST /api/backup/export":               "magpie backup",
+	"POST /api/backup/import":               "magpie restore",
+	"GET /api/datafolder":                   "magpie data",
+	"POST /api/datafolder/{action}":         "magpie data move",
+	"POST /api/davsync/{action}":            "magpie webdav",
+	"GET /api/caller-keys":                  "magpie gateway-key list",
+	"POST /api/caller-keys/{action}":        "magpie gateway-key",
+	"GET /api/caller-keys/account-windows":  "magpie quota", // the windows `gateway-key limit <id> account` takes
+	"GET /api/account-groups":               "magpie gateway-key groups",
+	"POST /api/account-groups/{action}":     "magpie gateway-key groups",
+	"GET /api/groups":                       "magpie groups",
+	"POST /api/groups/{action}":             "magpie group",
+	"GET /api/import/{id}":                  "magpie import",
+	"GET /api/settings/https":               "magpie https",
+	"POST /api/settings/https":              "magpie https on",
+	"POST /api/settings/lan":                "magpie lan on",
+	"POST /api/settings/https/ca":           "magpie https ca",
+	"POST /api/settings/https/import":       "magpie https import",
+	"POST /api/settings/https/remove":       "magpie https remove",
+	"POST /api/settings/https/trust":        "magpie https trust",
+	"POST /api/settings/mtls":               "magpie mtls on",
+	"POST /api/settings/mtls/issue":         "magpie mtls issue",
+	"POST /api/settings/mtls/revoke":        "magpie mtls revoke",
+	"GET /api/library":                      "magpie library",
+	"GET /api/library/native":               "magpie library native",
+	"POST /api/library/{what}/{action}":     "magpie library",
+	"GET /api/plugins":                      "magpie plugin",
+	"POST /api/plugins/{op}":                "magpie plugin",
+	"GET /api/login/usage":                  "magpie quota",
+	"GET /api/providers":                    "magpie providers",
+	"POST /api/provider/{action}":           "magpie provider",
+	"POST /api/providers/delete":            "magpie provider rm",
+	"GET /api/sessions/reads":               "magpie sessions read",
+	"POST /api/sessions/reads":              "magpie sessions read",
+	"GET /api/sessions":                     "magpie sessions",
+	"GET /api/sessions/said":                "magpie sessions search",
+	"GET /api/sessions/transcript":          "magpie sessions show",
+	"POST /api/uninstall":                   "magpie uninstall",
+	"GET /api/usage":                        "magpie usage",
+	"GET /api/usage/quotas":                 "magpie quota",
+	"GET /api/usage/quotas/history":         "magpie quota history",
+	"GET /api/usage/sources":                "magpie quota sources list",
+	"POST /api/usage/sources":               "magpie quota sources add",
+	"PUT /api/usage/sources/{id}":           "magpie quota sources edit",
+	"DELETE /api/usage/sources/{id}":        "magpie quota sources remove",
+	"POST /api/usage/sources/{id}/discover": "magpie quota sources discover",
+	"GET /api/usage/pools":                  "magpie quota pools list",
+	"POST /api/usage/pools":                 "magpie quota pools add",
+	"PUT /api/usage/pools/{id}":             "magpie quota pools edit",
+	"DELETE /api/usage/pools/{id}":          "magpie quota pools remove",
+	"POST /api/usage/plugin-action":         "magpie quota action",
+	"GET /api/usage/requests.csv":           "magpie usage --csv",
+	"POST /api/usage/workbuddy-checkin":     "magpie accounts checkin",
+	"POST /api/agents/signin/{id}":          "magpie accounts signin",
+	"GET /api/update":                       "magpie update check",
+	"POST /api/update/check":                "magpie update check",
+	"POST /api/settings/agent-compact":      "magpie model compact",
+	"POST /api/settings/agent-compact-pct":  "magpie model compact-pct",
+	"POST /api/settings/agent-contexts":     "magpie model window",
+	"POST /api/settings/agent-suffix":       "magpie model suffix",
+	"POST /api/settings/context-cap":        "magpie model context-cap",
+	"POST /api/settings/context-cap-mode":   "magpie model context-cap",
+	"POST /api/update/install":              "magpie update",
+	"GET /api/model-price":                  "magpie model price",
+	"POST /api/model-price":                 "magpie model price",
 }
 
 var notYet = map[string]string{
@@ -263,6 +275,7 @@ var notYet = map[string]string{
 	"GET /api/cli":                               A,  // api.go
 	"GET /api/drift":                             A,  // api.go
 	"GET /api/notices":                           W,  // api.go
+	"POST /api/settings/page-width":              W,  // settings.go: the page's presentation width
 	"GET /api/feedback":                          W,  // feedback.go: Settings › About's Report a problem, which opens a page
 	"GET /api/omarchy":                           W,  // api.go
 	"GET /api/appearance/css":                    W,  // appearance.go: the stylesheet of the accent and the picture behind the pages; the accent is `magpie settings set accent`
@@ -300,8 +313,8 @@ var notYet = map[string]string{
 	"POST /api/settings/agent-telemetry":         A,  // api.go
 	"POST /api/settings/bark":                    S2, // api.go: Bark server, key and daily time
 	"POST /api/bark/test":                        S2, // api.go: a test push to Bark
-	"POST /api/settings/alert-channels":          S2, // api.go: Telegram's bot token, chat and Bot API server, Discord's webhook, Pushover's token and user key
-	"POST /api/alert-channels/test":              S2, // api.go: a test message to Telegram, Discord or Pushover
+	"POST /api/settings/alert-channels":          S2, // api.go: Telegram's bot token, chat and Bot API server, Discord's webhook, Pushover's token and user key, DingTalk's webhook and secret, ServerChan's SendKey
+	"POST /api/alert-channels/test":              S2, // api.go: a test message to Telegram, Discord, Pushover, DingTalk or ServerChan
 	"POST /api/settings/update-hook":             S2, // api.go: the update webhook a container calls, and its token; MAGPIE_UPDATE_HOOK and MAGPIE_UPDATE_HOOK_TOKEN set it from a compose file
 	"POST /api/settings/allowips":                S2, // api.go
 	"POST /api/settings/bare-ids":                S2, // api.go
@@ -340,8 +353,12 @@ var notYet = map[string]string{
 	"POST /api/settings/login":                   S2, // api.go
 	"POST /api/settings/minimax-checkin":         S2, // api.go
 	"POST /api/settings/panel-shortcut":          W,  // api.go
+	"POST /api/settings/page-reader":             S2, // api.go
+	"POST /api/settings/panel-art":               W,  // api.go: the tray panel's Artifacts tab, turned off from the tab's menu
 	"POST /api/settings/plain-names":             S2, // api.go
 	"POST /api/settings/plugin-checkin":          S2, // api.go
+	"POST /api/settings/relay-checkin":           S2, // api.go
+	"POST /api/settings/checkin-at":              S2, // api.go
 	"POST /api/settings/plugin-option":           S2, // api.go
 	"POST /api/settings/port":                    S2, // api.go
 	"POST /api/settings/qoder-checkin":           S2, // api.go
@@ -353,6 +370,7 @@ var notYet = map[string]string{
 	"POST /api/settings/redact-rule":             S2, // api.go
 	"POST /api/settings/redact-rules":            S2, // api.go
 	"POST /api/settings/reveal":                  W,  // api.go
+	"POST /api/settings/savings":                 S2, // api.go: what the routing groups saved, also turned off from a small card's ×
 	"POST /api/settings/search-all":              S2, // api.go
 	"POST /api/settings/search-keys":             S2, // api.go
 	"POST /api/settings/search-quota":            S2, // api.go
@@ -403,6 +421,11 @@ var notYet = map[string]string{
 	"POST /api/gateway/restart":                  A,  // gateway_takeover.go
 	"POST /api/gateway/take-over":                A,  // gateway_takeover.go
 	"GET /api/groups/savings":                    U,  // group_savings.go: what each group's routing saved in 7 days, on its Routing card
+	"POST /api/groups/draft":                     W,  // group_draft.go: Smart create's draft, shown with its routing preview and saved only on Allow; `magpie group` saves one
+	"GET /api/groups/draft":                      W,  // group_draft.go: how far a Smart create draft under way has got, polled while it waits
+	"POST /api/groups/replay":                    W,  // group_draft.go: Smart create's "Try on recent requests", a draft run over the routing history; saves nothing
+	"GET /api/groups/saved":                      U,  // group_savings.go: what every group saved over a period, in the sidebar, the tray panel and over the Routing groups page
+	"GET /api/groups/saved/proof":                U,  // group_savings.go: how one group's saved figure was worked out, unfolded under its row on the Routing groups page
 	"GET /api/importapps":                        P,  // importapps.go
 	"GET /api/importapps/discovery":              P,  // importapps.go
 	"POST /api/importapps":                       P,  // importapps.go
@@ -430,12 +453,18 @@ var notYet = map[string]string{
 	"GET /api/library/mcp-signin/{id}":           L,  // library.go
 	"GET /api/library/pi":                        L,  // library.go
 	"GET /api/library/rtk":                       L,  // library.go
+	"GET /api/library/share/state":               L,  // library_share.go: what is shared from here; the market has no command yet
 	"GET /api/library/skill":                     L,  // library.go
+	"GET /api/library/check/skills":              L,  // library.go: the skill check's findings; no command yet
 	"POST /api/library/bili":                     L,  // library.go
 	"POST /api/library/bili/install":             L,  // library.go
 	"POST /api/library/bili/settings":            L,  // library.go
 	"POST /api/library/bili/update":              L,  // library.go
 	"POST /api/library/market/about":             L,  // library.go
+	"POST /api/library/check/market":             L,  // library.go: a market skill's check before it is added
+	"GET /api/library/check/servers":             L,  // library.go: the MCP server check's findings; no command yet
+	"POST /api/library/check/market-server":      L,  // library.go: a market MCP server's check before it is added
+	"POST /api/library/market/translate":         L,  // library.go: Discover's descriptions in the GUI's language
 	"POST /api/library/mcp-account":              L,  // library.go
 	"POST /api/library/mcp-icon":                 W,  // library.go: the picture comes from the window's file picker
 	"POST /api/library/mcp-signin":               L,  // library.go
@@ -454,8 +483,12 @@ var notYet = map[string]string{
 	"POST /api/library/rtk/install":              L,  // library.go
 	"POST /api/library/rtk/path":                 L,  // library.go
 	"POST /api/library/rtk/upgrade":              L,  // library.go
+	"POST /api/library/share/{action}":           L,  // library_share.go: share, unshare, the market and likes; no command yet
 	"POST /api/library/skills/check":             L,  // library.go
+	"POST /api/library/plugins/check":            L,  // library.go: which plugins changed at their sources, for the page's Update available
 	"POST /api/library/skills/probe":             L,  // library.go
+	"GET /api/library/download":                  W,  // library.go: the bar of a download the window started
+	"POST /api/library/download/cancel":          W,  // library.go: that bar's x
 	"POST /api/library/plugins/probe":            L,  // library.go
 	"POST /api/library/subagents/probe":          L,  // library.go
 	"POST /api/library/commands/probe":           L,  // library.go
@@ -472,6 +505,8 @@ var notYet = map[string]string{
 	"POST /api/memory/promote":                   L,  // memory.go
 	"POST /api/memory/skill":                     L,  // memory.go
 	"POST /api/memory/decline":                   L,  // memory.go
+	"GET /api/memory/claudemem":                  L,  // memory_claudemem.go
+	"POST /api/memory/claudemem":                 L,  // memory_claudemem.go
 	"POST /api/memory/dream":                     L,  // memory_distill.go
 	"POST /api/memory/dream/run":                 L,  // memory_distill.go
 	"POST /api/memory/dream/undo":                L,  // memory_distill.go
@@ -484,6 +519,7 @@ var notYet = map[string]string{
 	"GET /api/plugin-pages":                      W,  // pluginpage.go
 	"GET /api/plugin-panels":                     W,  // pluginpage.go
 	"POST /api/plugin-pages/image":               W,  // pageimage.go
+	"POST /api/image":                            W,  // pageimage.go: the window's own pictures (Routing's savings card)
 	"POST /api/plugin-pages/arrange":             W,  // pluginpage.go: the sidebar's order of plugin pages, dragged
 	"POST /api/plugin-pages/options":             W,  // pluginpage.go
 	"POST /api/plugin-pages/read":                W,  // pluginpage.go
@@ -535,6 +571,10 @@ var notYet = map[string]string{
 	"POST /api/qianwen/{id}/signin":              P,  // providers.go
 	"POST /api/qianwen/{id}/signin/cancel":       P,  // providers.go
 	"POST /api/qianwen/{id}/signout":             P,  // providers.go
+	"POST /api/opencode/signin":                  P,  // providers.go
+	"GET /api/opencode/signin":                   P,  // providers.go
+	"POST /api/opencode/signin/cancel":           P,  // providers.go
+	"POST /api/opencode/signout":                 P,  // providers.go
 	"POST /api/mistral/signin":                   P,  // providers.go
 	"GET /api/mistral/signin/{id}":               P,  // providers.go
 	"POST /api/mistral/signin/{id}/cancel":       P,  // providers.go
@@ -573,6 +613,7 @@ var notYet = map[string]string{
 	"POST /api/tune/undo":                        U,  // tune.go
 	"POST /api/uninstall/finish":                 A,  // uninstall.go
 	"GET /api/usage/checkins/off":                U,  // usage.go: the Usage page's switched-off check-ins; `magpie accounts checkin` does every account
+	"POST /api/usage/peers/pull":                 U,  // peers.go: refresh a remote computer's usage
 	"GET /api/usage/deleted/into":                U,  // usage.go
 	"GET /api/usage/heatmap":                     U,  // usage.go
 	"GET /api/usage/mcp":                         U,  // usage.go: the Library MCP page's calls by server
@@ -586,6 +627,7 @@ var notYet = map[string]string{
 	"POST /api/usage/deleted":                    U,  // usage.go
 	"POST /api/usage/minimax-checkin":            U,  // usage.go
 	"POST /api/usage/plugin-checkin":             U,  // usage.go
+	"POST /api/usage/relay-checkin":              U,  // usage.go
 	"POST /api/usage/qoder-checkin":              U,  // usage.go
 	"POST /api/usage/quotas/refresh":             U,  // usage.go
 	"POST /api/usage/requests/export":            U,  // usage.go

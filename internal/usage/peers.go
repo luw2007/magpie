@@ -27,9 +27,15 @@ const PeersPath = "/v1/magpie/usage/days"
 func PeerDays(since time.Time) []SharedDay {
 	id, name := Computer()
 	days := OwnDays(since)
+	served := ServedDays(since)
+	for day := range served {
+		if _, ok := days[day]; !ok {
+			days[day] = []SharedCall{}
+		}
+	}
 	out := make([]SharedDay, 0, len(days))
 	for day, calls := range days {
-		out = append(out, SharedDay{Computer: id, Name: name, Day: day, Calls: calls})
+		out = append(out, SharedDay{Computer: id, Name: name, Day: day, Calls: calls, Served: served[day]})
 	}
 	return out
 }
@@ -152,6 +158,7 @@ func pullPeer(ctx context.Context, p provider.Provider) error {
 	if err := provider.RemoteGet(ctx, p, PeersPath+"?since="+url.QueryEscape(since.Format(time.DateOnly)), &days); err != nil {
 		return err
 	}
+	defer SettleShared()
 	self, _ := Computer()
 	from := first.Format(time.DateOnly)
 	seen := map[string]bool{}

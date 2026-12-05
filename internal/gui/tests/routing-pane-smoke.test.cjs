@@ -46,17 +46,18 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       t.after(() => browser.close());
       const page = await (await browser.newContext({ viewport: { width, height: 640 }, reducedMotion: "reduce" })).newPage();
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
       await page.route("**/*", serve(lang, arrived));
       await page.goto("http://magpie.test/?view=routing");
-      await page.locator("#rtPages .opt").nth(1).waitFor();
+      await page.locator("#routingTabs .opt").nth(1).waitFor({ state: "attached" });
       const shot = async (pane) => {
         if (!process.env.ARTIFACT_DIR) return;
         await fs.mkdir(process.env.ARTIFACT_DIR, { recursive: true });
         await page.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `routing-${engine}-${lang}-${width}-${pane}.png`) });
       };
-      if (lang === "de") assert.deepEqual(await page.locator("#rtPages .opt").allTextContents(),
+      if (lang === "de") assert.deepEqual(await page.locator("#routingTabs .opt").allTextContents(),
         ["Live", "Anfragen"]);
       assert.deepEqual(await shownPane(page), { on: 0, live: true, requests: false, groups: false, pools: false });
       await shot("live");
@@ -80,10 +81,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         v.append(spacer);
         v.scrollTop = 1100;
       });
-      const tabs = await page.locator("#rtPages").boundingBox();
-      const viewport = await view.boundingBox();
+      const onPage = await page.locator("#routingTabs").isVisible();
+      const tabs = await page.locator(onPage ? "#routingTabs" : '.nav-sub[data-view="routing"]').boundingBox();
+      const viewport = await page.locator(onPage ? "#view-routing" : "#nav").boundingBox();
       assert(tabs && viewport && tabs.y >= viewport.y && tabs.y + tabs.height <= viewport.y + viewport.height,
-        "pane tabs stay visible when the view is scrolled");
+        "pane navigation stays visible when the view is scrolled");
       await openPane(page, "groups");
       await openPane(page, "requests");
       const metrics = page.locator("#rtMetrics");

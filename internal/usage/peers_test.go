@@ -132,6 +132,9 @@ func TestPeersSayHowEachPullWent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if status != http.StatusOK {
 			w.WriteHeader(status)
+			if status == http.StatusForbidden {
+				w.Write([]byte("This magpie isn't shared on the local network"))
+			}
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": days})
