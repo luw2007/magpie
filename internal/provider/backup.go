@@ -90,15 +90,16 @@ func RestoreConfiguration(ps []Provider, gs []Group, sources []UsageSource, pool
 	return added, replaced, store(f)
 }
 
-// Mirror makes providers and groups exactly these, retaining the usage
-// configuration and any credentials omitted from the incoming configuration.
-// Which account an agent is kept signed in to (KeepLogin, KeepLoginAs,
-// SwitchOnly, AutoSwitch), whether its app is restarted to follow (RestartApp), and
-// whether a Remote magpie that is this magpie is used anyway (KeepSelf), is
-// this computer's own: one person signs in to a personal account at home and
-// a work account at the office, and sync set each computer to the other's
-// every day. A provider kept on this computer (ThisDevice) is neither
-// replaced nor removed by sync.
+// Mirror makes providers and groups exactly the incoming set, as sync
+// brings them from another computer. Omitted keys and secrets are kept
+// (KeepSecrets, preserveBackupKeys); a keyed configuration holding none
+// explicitly clears them. MirrorConfiguration also retains the linked usage
+// sources and quota pools. KeepLogin, KeepLoginAs, SwitchOnly, AutoSwitch,
+// RestartApp and KeepSelf remain this computer's own state: one person
+// signs in to a personal account at home and a work account at the office.
+// Providers kept here by OnThisDevice (ThisDevice, or loopback-only unless
+// SyncLocal) are neither replaced nor removed; their source and pool
+// dependencies stay too.
 func Mirror(ps []Provider, gs []Group) error { return mirror(ps, gs, false) }
 
 // MirrorKeepingSettings is Mirror with providers already here retaining
@@ -133,7 +134,7 @@ func MirrorConfiguration(ps []Provider, gs []Group, sources []UsageSource, pools
 	pools = slices.Clone(pools)
 	sources = slices.Clone(sources)
 	for _, p := range f.Providers {
-		if !p.ThisDevice {
+		if !p.OnThisDevice() {
 			continue
 		}
 		for _, k := range p.Keys {
@@ -189,7 +190,11 @@ func MirrorConfiguration(ps []Provider, gs []Group, sources []UsageSource, pools
 			continue
 		}
 		i := slices.IndexFunc(here, func(x Provider) bool { return x.ID == p.ID })
-		if p.ThisDevice || (i >= 0 && here[i].ThisDevice) {
+		// a provider kept on this computer isn't replaced by another
+		// computer's copy of its id, and one another computer keeps (one
+		// on its loopback, from a magpie that still sent it) is not here
+		// to be taken in
+		if p.OnThisDevice() || (i >= 0 && here[i].OnThisDevice()) {
 			continue
 		}
 		if i >= 0 {
@@ -205,8 +210,8 @@ func MirrorConfiguration(ps []Provider, gs []Group, sources []UsageSource, pools
 		}
 		f.Providers = append(f.Providers, p)
 	}
-	for _, h := range here {
-		if h.ThisDevice {
+	for _, h := range here { // those kept here stay, whatever the others have
+		if h.OnThisDevice() {
 			f.Providers = append(f.Providers, h)
 		}
 	}
@@ -236,6 +241,9 @@ func PreserveBackupKeys(p *Provider, h Provider, keyed bool) { preserveBackupKey
 
 func preserveBackupKeys(p *Provider, h Provider, keyed bool) {
 	keyless := p.Key == "" && !slices.ContainsFunc(p.Keys, func(k KeyAccount) bool { return k.Key != "" })
+	if p.SessionToken == "" && p.AccessKeyID != "" && p.AccessKeyID == h.AccessKeyID && p.SecretAccessKey == h.SecretAccessKey {
+		p.SessionToken = h.SessionToken
+	}
 	if keyless && keyed {
 		return
 	}
@@ -260,9 +268,6 @@ func preserveBackupKeys(p *Provider, h Provider, keyed bool) {
 	}
 	if sameAccount && p.AccessKeyID == "" && p.SecretAccessKey == "" {
 		p.AccessKeyID, p.SecretAccessKey, p.SessionToken = h.AccessKeyID, h.SecretAccessKey, h.SessionToken
-	}
-	if p.SessionToken == "" && p.AccessKeyID != "" && p.AccessKeyID == h.AccessKeyID && p.SecretAccessKey == h.SecretAccessKey {
-		p.SessionToken = h.SessionToken
 	}
 	if p.Key == "" && len(p.Keys) == 0 {
 		p.Keys = slices.Clone(h.Keys)
@@ -517,25 +522,27 @@ func notSignedIn(ps []Provider, have map[string]bool) []string {
 func OnlyPicks(p Provider) bool { return !hasEndpoint(normalize(p)) }
 
 // SetThisDevice keeps a provider on this computer, out of sync, or lets it
-// sync again (Provider.ThisDevice).
+// sync again (Provider.ThisDevice); one on loopback, kept here without the
+// mark, syncs then all the same (SyncLocal).
 func SetThisDevice(id string, only bool) error {
 	p, err := Find(id)
 	if err != nil {
 		return err
 	}
 	p.ThisDevice = only
+	p.SyncLocal = !only && p.OnLoopback()
 	return Save(*p)
 }
 
 // SyncedOnly is the providers and their order without those kept on this
-// computer (ThisDevice): what sync sends out.
+// computer (OnThisDevice): what sync sends out.
 func SyncedOnly(ps []Provider, order []string) ([]Provider, []string) {
 	here := map[string]bool{}
 	out := slices.DeleteFunc(slices.Clone(ps), func(p Provider) bool {
-		if p.ThisDevice {
+		if p.OnThisDevice() {
 			here[p.ID] = true
 		}
-		return p.ThisDevice
+		return here[p.ID]
 	})
 	return out, slices.DeleteFunc(slices.Clone(order), func(id string) bool { return here[id] })
 }

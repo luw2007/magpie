@@ -35,11 +35,18 @@ import (
 // (127.0.0.1 behind Tailscale Serve, one interface's address) is kept
 // while shared too: sharing asks remote callers for a gateway key, and
 // never widens the listener past the address the user chose (#1112).
-func listenAddr() string {
-	if s := settings.Load(); s.LAN && pinnedHost() == "" {
-		return "0.0.0.0:" + Port()
+func listenAddr() string { return listenAddrOf(settings.Load()) }
+
+// listenAddrOf is listenAddr by the settings st.
+func listenAddrOf(st settings.Settings) string {
+	a := os.Getenv("MAGPIE_ADDR")
+	if a == "" {
+		a = settings.SavedAddrOf(st)
 	}
-	return Addr()
+	if st.LAN && pinnedHost() == "" {
+		return "0.0.0.0:" + portOf(a)
+	}
+	return a
 }
 
 // pinnedHost is the host MAGPIE_ADDR names, "" when it isn't set or names
@@ -60,8 +67,11 @@ func pinnedHost() string {
 }
 
 // Port is the gateway's port.
-func Port() string {
-	_, p, err := net.SplitHostPort(Addr())
+func Port() string { return portOf(Addr()) }
+
+// portOf is the port of the gateway's address a.
+func portOf(a string) string {
+	_, p, err := net.SplitHostPort(a)
 	if err != nil {
 		return strconv.Itoa(settings.DefaultPort)
 	}
@@ -533,7 +543,16 @@ func (s *Server) Relisten() error {
 		}
 		recordListening(s.ln.Addr())
 	}()
-	to := listenAddr()
+	// one read of settings.json decides the move, the port included: a
+	// look that found the file whole, then a read here that caught another
+	// program's write of it (truncated first) moved the gateway to the
+	// defaults' 127.0.0.1:3425, or to the last good generation's place
+	// (#9094 again, ubuntu CI at 4700f8a21a). The write's end wakes
+	// followSavedAddr, which moves it then.
+	to, whole := savedListenAddr()
+	if !whole {
+		return nil
+	}
 	// 0.0.0.0 reads back as [::]: by string it was never the same, and
 	// every look closed and opened the socket again
 	if listensAt(s.ln.Addr(), to) {
@@ -555,7 +574,7 @@ func (s *Server) Relisten() error {
 	// another port (Settings' port changed): the new one is taken up before
 	// the old one lets go, so one the gateway can't have leaves it serving
 	// where it was, unless that is wider than where it goes
-	if _, p, _ := net.SplitHostPort(was); p != Port() {
+	if _, p, _ := net.SplitHostPort(was); p != portOf(to) {
 		ln, err := s.listen(to)
 		if err != nil {
 			if !stay {
@@ -695,8 +714,9 @@ func lanGuard(next http.Handler) http.Handler {
 				return
 			}
 			if proxied(r) {
-				log.Printf("refused %s %s through a proxy or tunnel: magpie isn't shared", r.Method, r.URL.Path)
-				http.Error(w, "this request came through a proxy or tunnel (it carries a forwarding header such as X-Forwarded-For or Cf-Connecting-IP), so magpie answers it as one from another machine: only while Settings → Network and sharing → Share on local network is on, with an enabled gateway key (Gateway → Gateway keys) sent as Authorization: Bearer <key> or x-api-key", http.StatusForbidden)
+				seen := forwardSeen(r)
+				log.Printf("refused %s %s through a proxy or tunnel (%s): magpie isn't shared", r.Method, r.URL.Path, seen)
+				http.Error(w, "this request came through a proxy or tunnel (it carries "+seen+"), so magpie answers it as one from another machine. An app whose servers make its model calls, with its client on this computer passing them on, arrives the same way (Trae CN does this for a custom model). It is answered only while Settings → Network and sharing → Share on local network is on, with an enabled gateway key (Gateway → Gateway keys) sent as Authorization: Bearer <key> or x-api-key", http.StatusForbidden)
 				return
 			}
 			http.Error(w, "magpie isn't shared on the local network", http.StatusForbidden)
@@ -1105,6 +1125,27 @@ func proxied(r *http.Request) bool {
 		return false
 	}
 	return slices.ContainsFunc(forwardHeaders, func(h string) bool { return r.Header.Get(h) != "" })
+}
+
+// forwardSeen names the forwarding headers a proxied request carries,
+// each with its value (cut at 64 bytes), so a refusal says what it saw:
+// a user with no proxy of their own learns which header came, and from
+// what (#3439, #5073: Trae CN's custom models are called from Trae's
+// servers and replayed here by its client, with X-Forwarded-For set to
+// an address on Trae's side). It never decides anything.
+func forwardSeen(r *http.Request) string {
+	var seen []string
+	for _, h := range forwardHeaders {
+		v := r.Header.Get(h)
+		if v == "" {
+			continue
+		}
+		if len(v) > 64 {
+			v = strings.ToValidUTF8(v[:64], "") + "…"
+		}
+		seen = append(seen, h+": "+v)
+	}
+	return strings.Join(seen, ", ")
 }
 
 func trustProxy() bool {

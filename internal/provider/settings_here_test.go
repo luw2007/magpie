@@ -18,6 +18,7 @@ var (
 		"Key", "AccessKeyID", "SecretAccessKey", "SessionToken", "KeyAccessKeys", "KeyName", "Keys", "KeyProtocol", "KeyWeight", "KeyPlan",
 		"KeyFingerprints",
 		"Chat", "Responses", "Anthropic", "Gemini", "GeminiFilled", "Decide", "BaseAPI", "ModelsURL", "MediaURL", "MediaAPI", "Addresses",
+		"SyncLocal", // goes with the URLs: whether a loopback provider syncs at all
 		"AuthHeader", "ClientCert", "ClientKey", "ServerCA", "ServerPin", "ZhipuTeam", "Vertex",
 	}
 	hereFields = []string{"KeepLogin", "KeepLoginAs", "SwitchOnly", "AutoSwitch", "AutoSwitchSet", "RestartApp", "KeepSelf", "ThisDevice", "Account", "CapsPassed", "KeyID"}

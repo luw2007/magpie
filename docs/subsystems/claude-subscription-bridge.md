@@ -52,7 +52,12 @@ it is too old, with its version and path, and how to update it
 
 A run is started with `--dangerously-skip-permissions` (`claudeCLIArgs`):
 its only tools are magpie's MCP ones, answered by the client, and
-Anthropic's web search. Claude Code run as root refuses that flag ("cannot
+Anthropic's web search. When a client offers web search, Claude Code runs
+its own `WebSearch` without magpie's `web_search` added beside it, unless
+Settings asks magpie to search for every model (`settings.SearchAll`,
+`magpieSearches`): then only magpie's `web_search` is offered and Claude
+Code's `WebSearch` stays off (`TestClaudeWebSearchUsesOwnUnlessSearchAll`).
+Claude Code run as root refuses that flag ("cannot
 be used with root/sudo privileges") unless `IS_SANDBOX` is `1` or
 `CLAUDE_CODE_BUBBLEWRAP` is set, so a run as root, magpie's own euid 0 or
 a WSL distro whose default user is root (the probe's `uid`,
@@ -604,10 +609,20 @@ an appeal and the request goes on to the next account or member
 `TestShimPaddedImageTakenWithoutMarks` the padded paste on a console that
 drops the marks.
 
-On Windows 10 the helper doesn't use Windows' own ConPTY when it can
-avoid it (#5205; `console` in `internal/tuidrive/term_windows.go`). In order: a `conpty`
-folder beside magpie.exe holding `conpty.dll` and `OpenConsole.exe`, the
-user's own; then, below build 22000 (`win11`), the pair a release carries
+Before Windows 11 24H2 the helper doesn't use Windows' own ConPTY when it
+can avoid it (#5205; `console` in `internal/tuidrive/term_windows.go`).
+Windows 10's drops a paste's marks and 1024-byte blocks of a long write.
+Windows 11's before 24H2 (22000, 22621, 22631) parse input 256 bytes at a
+time, so a sequence split between two reads comes out as text
+(`W_zard` and `Loc_l` in a pasted path, agy-tui's reporter on 22000.2538,
+magpie-community/plugins#2072 and #2080), and cap a sequence's numbers at 32767, so
+a character from U+8000 on arrives as U+7FFF. Microsoft fixed these in
+microsoft/terminal#13667, #16466 and #16470 (Terminal 1.15 to 1.20); 24H2's
+conhost (26100) is the first Windows build that carries them
+(`wholeConPTY` in `internal/tuidrive/conpty.go`, `TestSystemConPTYCutsByBuild`).
+In order: a `conpty` folder beside magpie.exe holding `conpty.dll` and
+`OpenConsole.exe`, the user's own; then, below build 26100
+(`systemConPTYCuts`), the pair a release carries
 (`internal/conptypair`): Microsoft.Windows.Console.ConPTY
 1.25.260930003 from nuget.org (MIT, both files signed by Microsoft), the
 version 3leg0ocat ran whole on 19044. The release fetches it
@@ -618,8 +633,8 @@ publishes and each file against its pinned SHA-256, and embeds the pair
 `conptypair.Ready` writes it to `%LocalAppData%\magpie\conpty\<version>\<arch>`
 (temp file and rename) and checks both files there against their pins
 before `conpty.dll` is loaded; a file that doesn't match is written again.
-Anything that fails leaves the system's ConPTY, as does Windows 11, whose
-own keeps the marks. A dev build has no pair (`conptypair.Bundled`).
+Anything that fails leaves the system's ConPTY, as does Windows 11 24H2
+and later, whose own takes such a paste whole. A dev build has no pair (`conptypair.Bundled`).
 
 Whatever the console, the helper checks that a message reached Claude
 Code whole (`whole.go`, from 3leg0ocat's patch). It took one as sent once
@@ -644,7 +659,7 @@ own neutralizer makes of them). A cut message's error counts its
 characters without the wrapper (`letters`). What Claude Code answers
 meanwhile is held (`hold`) for up to `wholeWait`. A message that isn't
 whole ends the turn as `Unpastable` before any of its reply, so the bridge
-asks it again as `-p`, as an image not taken; on Windows 10's own ConPTY the error says a `conpty` folder
+asks it again as `-p`, as an image not taken; on the system's ConPTY before Windows 11 24H2 the error says a `conpty` folder
 fixes it (`cutHint`). `whole_test.go` holds the comparison and the hold,
 and `TestShimCutMessageIsUnpastable` a fake Claude Code that loses a long
 paste's 1024-byte blocks.
@@ -723,6 +738,28 @@ helper waits for the middle a second per 64KB longer than `pasteWait`
 before the next piece or its Enter, and goes on when it still isn't
 shown. Until 11-01 words over 400KB were
 refused with a 502 (`big`), a bound no paste had been tried at.
+
+`send` then presses Enter `sentWait` (3s) apart until a row of the
+message reaches the transcript. An Enter that lands while Claude Code
+still takes the paste in is part of it, so the number of Enters grows
+with the message: 15 (45s) and one more for every 24KB, a second for
+every 8KB (`sentTries`, #6126). Four Enters, 12s whatever the size,
+ran out on a 256KB whole-conversation paste a Windows Claude Code took
+in 26-30s, and on a 7-line one on a slow ARM64 box; the reporter
+measured this window let 256KB and 1MB pastes through. A short turn
+still ends on its first row. A message that still isn't sent, or whose
+Claude Code ends while it is pasted or sent, is `messageUntaken`: the
+turn ends as `Unpastable`, and the bridge asks it again as `-p`, as a
+cut message. Before, the helper exited 1 and the turn was a 502 whose
+error was the screen's last words, the prompt holding the user's own
+message (alien_jambob on X: a diff's lines in the Routing page's
+error). These errors say the size, the Enters, the time and Claude
+Code's exit, and the rows under the prompt box (`status`), never the
+prompt; the helper's screen rows (`claude-tui: screen|`) still go to
+the log, scrubbed, and are left out of a run's stderr tail in its error
+(`unscreened`, `endedBefore`). `TestShimSendsWhileAPasteIsTakenIn`,
+`TestShimUntakenMessageIsUnpastable` (a fake Claude Code that swallows
+Enters, or ends on one) and `TestClaudeTUIEndedSaysNoScreen` hold it.
 
 An image known only by its URL is downloaded first
 (`fetchURLImages`, in `serveClaudeSubscription`): the helper pastes
@@ -1005,9 +1042,13 @@ removed by the `session_id` the helper's init line names (`dropOneOff`),
 so the folder's project doesn't fill with "hi"s. The helper is told when
 its caller stops waiting (`claudetui.DeadlineEnv`, the context's deadline
 less `oneOffMargin`, at most a quarter of what is left) and ends then on
-its own, saying what Claude Code hadn't done and its last screen ("Claude
-Code hadn't drawn /usage's panel in the 16.9s its caller waits for it:
-…"). Killed at the deadline instead, it said nothing, and on Windows the
+its own, saying what Claude Code hadn't done and the rows under its
+prompt, or that nothing was drawn ("Claude Code hadn't drawn /usage's
+panel in the 16.9s its caller waits for it; under the prompt: …"). That
+line never quotes the screen itself: at a deadline the prompt and the
+transcript hold the message and the answer under way, and the line is in
+the stderr tail the 502 carries; the screen goes on the `screen|` rows
+after it, which `unscreened` drops (`late`, #9355). Killed at the deadline instead, it said nothing, and on Windows the
 reading's error was "exit status 1" alone. A run that still says nothing
 is "Claude Code's interactive mode said nothing before magpie stopped
 waiting for it" (`oneOffErr`), and the card says the reason
@@ -2097,7 +2138,10 @@ claude-tui-helper`, with the claude that holds the memory under it: read
 alone, the helper's few MiB kept a bloated claude idle turn after turn.
 The runs list (`magpie claude-code`) shows the same figure. The budget is an eighth of the
 memory magpie may use (`memLimit` on Linux, `proc.MemTotal` elsewhere), at
-least 1 GiB, 4 GiB where neither is known. It is read once per process.
+least 1 GiB and at most half of that memory (256 MiB in a 512 MiB
+container, where the 1 GiB floor alone could never be reached before the
+kernel's OOM killer), 4 GiB where neither is known. It is read once per
+process.
 
 - A whole turn (`ended`, stop) over the budget: the run, kept idle as the
   turn ended, is let go unless its next turn has taken it already. Its

@@ -190,7 +190,12 @@ the server lacks going up with this computer's; and `bring` applies
 groups, sources and pools together through `provider.MirrorConfiguration`.
 One new here keeps the settings it came with. The providers part's own
 credential marker (`Bundle.ScopedKeys`) distinguishes omitted keys from an
-explicit clear. sync-state.json records
+explicit clear. `KeepSecrets` fills omitted key secrets from matching local
+keys by stable ID, including balance-query credentials and access tokens; a
+keyless providers part keeps key identities and bindings while carrying no
+secrets. A keyed part with no credentials is an explicit clear. Provider-wide
+secrets belong to the primary enabled key, not a spare key. `sync-state.json`
+records
 the choice as of the last sync (`Settings`), as `Here` is, so turning it on
 or off is no change on either side. Turned off, the next change here goes up
 again. A Restore from the server keeps the settings too; a backup file's
@@ -198,22 +203,41 @@ Restore and the Restore's Undo do not (`TestProviderSettingsStayOnEachComputer`,
 `TestModelPicksStayOnEachComputer`, `TestProviderSettingsHereTurnedOnSendsNothing`,
 `TestWithSettingsOf`, `sync-provider-settings-here.test.cjs`).
 
-A provider can also be kept on one computer
-([`Provider.ThisDevice`](../../internal/provider/provider.go): the provider
-row's menu, `magpie provider this-device <id> yes|no`), for a local model that
-exists only there (treydtw on X). `collect` leaves it, and its place in the
-provider order, out of what sync sends, so changing it is no change to push
-and the other computers lose their copy of it at their next sync. When a
-bundle is brought in, `provider.Mirror` neither replaces nor removes a provider
-kept here, whatever the other computers have under its id, and takes in none
-that a bundle marks as kept on its computer
+A provider can also be kept on one computer, for a local model that exists
+only there (treydtw and A11enChanne1 on X: a Mac that runs no local model
+and a Windows PC that runs Ollama, on one sync).
+[`Provider.OnThisDevice`](../../internal/provider/this_device.go) says which:
+one marked so (`ThisDevice`: the provider row's menu, Only on this device,
+or `magpie provider this-device <id> yes|no`), and one whose every URL is on
+this computer's loopback (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`: the
+Ollama, LM Studio, llama.cpp and other local presets at their own address),
+unless the user unticked Only on this device for it (`SyncLocal`), as for a
+server each computer runs alike. A local preset at a LAN address is
+reachable from the others and syncs. The row's menu shows the effective
+state.
+
+`collect` leaves a provider kept here, and its place in the provider order,
+out of what sync sends, so changing it is no change to push. When a bundle is
+brought in, `provider.Mirror` neither replaces nor removes a provider kept
+here, whatever the other computers have under its id, and takes in none that
+a bundle marks as kept on its computer
 (`TestProviderOnThisDeviceStaysOnIt`). Its referenced quota pools and usage
 sources stay here too; an incoming pool or source with the same ID but
 different settings stops the mirror instead of changing those dependencies.
-It is off by default for every provider,
-local addresses included: a copy of a `127.0.0.1` provider on a computer that
-runs the same local server works, and turning it on by default would take the
-copies off the computers that have one. A file backup (`backup.Collect`) still
+`MirrorOrder` leaves a kept provider in its place
+(`TestMirrorKeepsLoopbackProviders`, `TestMirrorOrderKeepsKeptPlace`). Going
+up, the providers part puts back the server's providers this computer leaves
+alone (`keepTheirsOfHere`, with their icons and places): one under the id of a
+provider kept here, and one on the loopback of the computer that sent it, as
+a magpie before this one sent them. Without that, the Mac's push would take
+the PC's Ollama from the server, and an older magpie on the PC would then
+remove its own (`TestLoopbackProviderStaysOnItsComputer`,
+`TestServersLoopbackProvidersGoBackUp`). So marking a provider at one
+computer leaves the copies the others already have; each removes its own.
+The ids kept here are read from providers.json for each sync
+(`provider.KeptHere`); an unreadable file stops the sync. A group whose
+member names a provider kept elsewhere syncs as it is: the member shows as
+not ready on a computer without it. A file backup (`backup.Collect`) still
 carries the provider, with the mark, and a Restore keeps the mark a provider
 here has.
 
@@ -578,6 +602,10 @@ clock.
   it. They are merged (`settings.MergeProxies`): one with the same id takes
   the sent address, name and login, a keyless one keeping the password set
   here; one only here stays, so an Undo or a sync never takes a proxy away.
+  A failover group comes with its proxies and their order; one sent by a
+  magpie before groups (its first proxy's address, no members) leaves a
+  group here a group while the address is the same (`TestSyncBringsAFailoverGroup`,
+  `TestFailoverGroupInABackup`).
   Before #8634 `bring` left them out (ManTouMT), so a computer that joined
   then has the providers naming a proxy it lacks (`provider.ProxyGone`).
   A state from then has no `proxies` mark (`state.Proxies`); its next sync

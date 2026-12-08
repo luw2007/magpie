@@ -171,6 +171,11 @@ type spendHold struct {
 	amount     float64
 	cur        string
 	rate       float64
+	// budget: the provider's budget, not a key's spend cap
+	// (provider_budget.go); flight what requests under way are held at
+	// in it, unread that what it spent can't be read
+	budget, unread bool
+	flight         float64
 }
 
 // spendHeld is how the key k of p is held at the spend cap set on it at
@@ -481,6 +486,12 @@ func perKeyEvery(p provider.Provider, model string, from provider.Protocol) (out
 	// period renews: never tried, so the other keys and the fallbacks
 	// take the request (provider/key_spend.go)
 	now := time.Now()
+	// a provider at a budget set on it is used up for routing as a whole
+	// until that period renews, its keys with it: the group's next member
+	// and the fallbacks take the request (provider/budget.go, #1410)
+	if h := budgetHeld(p, now); h != nil {
+		return nil, nil, nil, []candidate{{p: p, model: model, rest: p.ID, capped: h}}
+	}
 	spends := map[int]*capHold{}
 	past := map[int]bool{}
 	on, unlisted, off, noURL := p.KeysFor(model, func(k provider.KeyOn) bool {
@@ -786,7 +797,14 @@ func (s *Server) planGroup(g provider.Group, ms []provider.Member, from provider
 	if len(efforts) > 0 {
 		effort = efforts[0]
 	}
-	pl := planned{routing: g.Routing, grouped: true}
+	return planGroupAs(g, ms, from, false, effort)
+}
+
+// planGroupAs is planGroup, dry for a preview (PlanGroup): every pool's
+// strategy, the group's and each member's, orders from its state and
+// changes none of it (weighAs).
+func planGroupAs(g provider.Group, ms []provider.Member, from provider.Protocol, dry bool, effort string) ([]candidate, planned) {
+	pl := planned{routing: g.Routing, grouped: true, dry: dry}
 	var asides []candidate
 	var wAsides []Weighed
 	out := planLevel(g, ms, 0, from, effort, &pl, &asides, &wAsides, nil)
@@ -929,7 +947,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 				for j < len(ms) && len(ms[j].Path) > depth+1 && ms[j].Path[depth] == m.Path[depth] {
 					j++
 				}
-				var sub planned
+				sub := planned{dry: pl.dry}
 				cs := planLevel(m.Via[depth], ms[i:j], depth+1, from, effort, &sub, asides, wAsides, hold)
 				cs, sub.order = sinkOwn(m.Via[depth], cs, sub.order)
 				pl.left = append(pl.left, sub.left...)
@@ -947,7 +965,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 				// in the group does: weighed as one by the first it
 				// would try, and tried whole in its own order (kchen0x
 				// on X: Antigravity in order inside a Smart group)
-				cs, wg := weigh(m.Provider, keys(m), m.Model, from)
+				cs, wg := weighAs(m.Provider, keys(m), m.Model, from, pl.dry)
 				var order []Weighed
 				for k, c := range cs {
 					w := weighed(c, m.Provider, wg, false, from)
@@ -972,7 +990,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 				members[i] = u.member
 			}
 			var out []candidate
-			for i, k := range weightedUnits(g, members, heads) {
+			for i, k := range weightedUnits(g, members, heads, pl.dry) {
 				u := units[k]
 				seat := wrrSeat{round: provider.GroupPrefix + g.ID, member: u.member}
 				for _, c := range u.cs {
@@ -995,7 +1013,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 			if routing == provider.Manual {
 				routing = "" // the member picked, its keys or accounts weighed smartly
 			}
-			weighedHeads, wg = weigh(provider.Provider{ID: provider.GroupPrefix + g.ID, Routing: routing}, heads, "", from)
+			weighedHeads, wg = weighAs(provider.Provider{ID: provider.GroupPrefix + g.ID, Routing: routing}, heads, "", from, pl.dry)
 		}
 		var out []candidate
 		for i, c := range weighedHeads {
@@ -1035,7 +1053,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 			i = j
 			continue
 		}
-		cs, wg := weigh(m.Provider, keys(m), m.Model, from)
+		cs, wg := weighAs(m.Provider, keys(m), m.Model, from, pl.dry)
 		for k, c := range cs {
 			w := weighed(c, m.Provider, wg, false, from)
 			w.Turn = k == 0 && goesRound(m.Provider.Routing) && len(cs) > 1
@@ -1132,6 +1150,23 @@ func capHeld(p, acct provider.Provider, model string, now time.Time) *capHold {
 // would when all are used up; the soonest one is back is the wait.
 func cappedError(model string, ws []Weighed, now time.Time) (string, time.Time) {
 	held, soonest := heldReasons(ws, now)
+	if budgetOnly(ws) {
+		if budgetUnreadOnly(ws) {
+			return fmt.Sprintf("budget unknown: every provider that serves %q has a budget set on it in magpie that can't be checked right now — %s. magpie reads its usage again in a minute; %s", model, strings.Join(held, "; "), budgetAdvice), soonest
+		}
+		return fmt.Sprintf("budget reached: every provider that serves %q has spent a budget set on it in magpie — %s. The spend is magpie's local estimate. magpie uses the provider again once that period renews; %s", model, strings.Join(held, "; "), budgetAdvice), soonest
+	}
+	if slices.ContainsFunc(ws, func(w Weighed) bool { return w.Capped > 0 && w.Budget }) {
+		msg, _ := cappedError(model, slices.DeleteFunc(slices.Clone(ws), func(w Weighed) bool { return w.Budget }), now)
+		var budgets []string
+		for _, w := range ws {
+			if w.Capped > 0 && w.Budget {
+				r, _ := heldReasons([]Weighed{w}, now)
+				budgets = append(budgets, r...)
+			}
+		}
+		return msg + "; and " + strings.Join(budgets, "; ") + " (to use it, " + budgetAdvice + ")", soonest
+	}
 	if spendOnly(ws) {
 		again := "once that period renews"
 		if soonest.IsZero() {
@@ -1197,6 +1232,9 @@ func heldReasons(ws []Weighed, now time.Time) ([]string, time.Time) {
 				}
 			}
 			s = fmt.Sprintf("%s (%s) has spent %s of the %s spend cap set on it %s, as magpie's usage prices its calls", w.Name, w.shown(), spentText, capText, spendPeriod(w.SpendPeriod, w.SpendSince, now))
+			if w.Budget {
+				s = budgetReason(w)
+			}
 		}
 		if w.NoCredits {
 			s = fmt.Sprintf("%s (%s) has used up a usage window and is set not to spend its credits", w.Name, w.shown())
@@ -1364,6 +1402,12 @@ func checkpointCappedRecord(ws []Weighed) string {
 // cappedRecord is the call's record of the same refusal as cappedError,
 // told apart the same way.
 func cappedRecord(ws []Weighed) string {
+	if budgetOnly(ws) {
+		if budgetUnreadOnly(ws) {
+			return "every provider at a budget that can't be checked"
+		}
+		return "every provider at its budget"
+	}
 	if spendOnly(ws) {
 		return "every key at its spend cap"
 	}
@@ -1430,6 +1474,7 @@ func barredOf(cs []candidate, q provider.Provider, fallback bool, from provider.
 			if sp := h.spend; sp != nil {
 				w.SpendCap, w.Spent, w.SpendPeriod = sp.usd, sp.spent, sp.period
 				w.SpendAmount, w.SpendCur, w.SpendRate = sp.amount, sp.cur, sp.rate
+				w.Budget, w.BudgetUnread, w.SpendFlight = sp.budget, sp.unread, sp.flight
 				if sp.period == provider.SpendTotal {
 					w.SpendSince = &sp.since
 				}
@@ -1606,7 +1651,10 @@ func briefLeftOf(left []candidate) []candidate {
 		if !ok && c.restID() != c.restKey() {
 			r, ok = restOf(c.restID())
 		}
-		if !ok || r.Why != failRate && r.Why != failOther && r.Why != failSlow || r.there || vendorTimed(c, r) {
+		if !ok || r.Why != failRate && r.Why != failOther && r.Why != failSlow || r.there || vendorTimed(c, r) || overloadRested(r) {
+			// (nor one its vendor said is overloaded: asked through its
+			// rest, a ChatGPT account answering 529 was asked again on
+			// every request, 希莉綾 on Discord; restOverload)
 			continue
 		}
 		hs = append(hs, held{c, r.Until})
@@ -1656,7 +1704,7 @@ func quotaHeld(cs []candidate) (Rest, time.Time, bool) {
 	now := time.Now()
 	for i, c := range cs {
 		r, ok := restingOf(c)
-		if !ok || c.p.Account != nil || r.there || r.Why != failQuota && r.Why != failCredit || !quotaStatus(r.Status) || r.said == "" {
+		if !ok || c.p.Account != nil && !copilotHeld(c, r) || r.there || r.Why != failQuota && r.Why != failCredit || !quotaStatus(r.Status) || r.said == "" {
 			return Rest{}, time.Time{}, false
 		}
 		at := r.asksAt(now)
@@ -1671,6 +1719,15 @@ func quotaHeld(cs []candidate) (Rest, time.Time, bool) {
 		}
 	}
 	return first, back, len(cs) > 0
+}
+
+// copilotHeld says c, a Copilot account, rests on GitHub's 402 for its
+// allowance (copilotQuotaOut): held as a key is, as it spends no resets
+// by itself, and asked again before its rest ends it is refused the same
+// (AlanOpsLab, plugins#2123: a lone copilot/auto asked on every request,
+// 6 to 12 seconds each, its Codex WebSocket again every quarter hour).
+func copilotHeld(c candidate, r Rest) bool {
+	return copilotAccount(c.p) && r.Why == failQuota && r.Status == http.StatusPaymentRequired
 }
 
 // timedHeld is, when every candidate of cs rests on a 429 for as long as
@@ -1704,6 +1761,69 @@ func timedHeld(cs []candidate) (Rest, time.Time, bool) {
 		}
 	}
 	return first, back, len(cs) > 0
+}
+
+// overloadHeld is, when every candidate of cs rests and at least one
+// of them because its vendor said it is overloaded (restOverload), the
+// rest of the first overloaded one, and when the first of them is
+// asked again. The others rest for a time their vendor named, or out
+// of their allowance (vendorTimed, or a quota or credit rest not asked
+// again before then): asked before then, an overloaded one is overloaded
+// still, and asked as the agent retries — Codex retries a 529 by itself
+// — it was asked again every few seconds for days (希莉綾 on Discord: two
+// ChatGPT Business accounts banned after days of 529s). The agent is
+// answered the 529 at once, with when the first is back as
+// Retry-After. Not another computer's model (Rest.there): that magpie
+// holds its own rests.
+func overloadHeld(cs []candidate) (Rest, time.Time, bool) {
+	var first Rest
+	var back time.Time
+	over := false
+	now := time.Now()
+	for _, c := range cs {
+		r, ok := restingOf(c)
+		if !ok || r.there {
+			return Rest{}, time.Time{}, false
+		}
+		at := r.asksAt(now)
+		if !now.Before(at) {
+			return Rest{}, time.Time{}, false
+		}
+		switch {
+		case overloadRested(r):
+			if !over {
+				first, over = r, true
+			}
+		case vendorTimed(c, r), r.Why == failQuota || r.Why == failCredit:
+		default:
+			return Rest{}, time.Time{}, false
+		}
+		if back.IsZero() || at.Before(back) {
+			back = at
+		}
+	}
+	return first, back, over
+}
+
+// overloadResting says c rests because its vendor said it is
+// overloaded (restOverload), and isn't back yet.
+func overloadResting(c candidate) bool {
+	r, ok := restingOf(c)
+	return ok && !r.there && overloadRested(r) && time.Now().Before(r.asksAt(time.Now()))
+}
+
+// overloadedFailure says a try's failure is its vendor too busy for the
+// request, as restAfterMarked reads it to rest the model on the account
+// (vendorOverloaded, restOverload).
+func overloadedFailure(c candidate, status int, header http.Header, body []byte) bool {
+	status = failedNamed(header, carriedStatus(status, body))
+	if c.model == "" || failureOf(c, status, body) != failOther {
+		return false
+	}
+	if modelRefused(status, body) || codeAssistModelMissing(c.p, status, body) || zcodeTrialBlocked(c, status, body) {
+		return false
+	}
+	return vendorOverloaded(status, body)
 }
 
 // vendorTimed says whether r, c's rest, is a 429's for the time its vendor
@@ -2788,6 +2908,11 @@ const (
 	// lastRetries is how many times the last one left is tried again after
 	// a failure that passes — a busy vendor, a dropped connection.
 	lastRetries = 2
+	// overloadAsks: one request asks a model on one account its vendor
+	// said is overloaded (vendorOverloaded) at most this many times, the
+	// second once its rest is over (restOverload, noteBusy); then the
+	// next account is asked, or the agent is told
+	overloadAsks = 2
 	// rateRetries is as many for a rate limit, which takes longer to
 	// clear than a busy moment: pauses of 1, 2 and 4s, or what Retry-After
 	// says, under half a minute in all
@@ -4252,7 +4377,7 @@ func (h *holdWriter) handBack() bool {
 // times as Settings' RefusalRetries says, every one left when it is unset
 // (#248).
 func refusalAsksAgain(n int) bool {
-	retries := settings.Load().RefusalRetries
+	retries := settings.Shared().RefusalRetries
 	return retries == nil || *retries < 0 || n <= *retries
 }
 
@@ -5550,7 +5675,14 @@ func streamStatus(msg string) int {
 		return 400
 	case strings.Contains(l, "overloaded"):
 		return 529
-	case creditWords.MatchString(msg) && !strings.Contains(l, "rate"):
+	case demanded(wordsOf([]byte(msg))):
+		// the vendor too busy for anyone just now ("We're experiencing
+		// high demand right now … or upgrade to a monthly subscription"),
+		// as overloaded, never a 402 (煮酒 on Discord, 12-07)
+		return 529
+	case creditWords.Match(wordsOf([]byte(msg))) && !strings.Contains(l, "rate"):
+		// the words without a plugin's own (pluginGloss): AutoClaw's
+		// "credits route" is how the plugin checked the sign-in
 		return 402
 	case strings.Contains(l, "rate_limit"), strings.Contains(l, "rate limit"), strings.Contains(l, "too many"), quotaSaid(msg):
 		return 429
@@ -5574,8 +5706,42 @@ func streamStatus(msg string) int {
 // sends one a test (tmr11235 on X: a plugin testing an account before it
 // is turned on). offOK is false for a caller held to limits (keyHolds,
 // accountHolds), which is told no rather than reaching it.
-func pinTo(raw string, cands []candidate, pl planned, from provider.Protocol, offOK bool) ([]candidate, planned, int, string) {
+//
+// sc is what the caller may be told and use (pinScopeOf): an account it
+// may not be told of is said as the request named it, and left out of the
+// list of those there are; one it may not use is answered as no such
+// account, so naming one finds out nothing of it. nil is everything.
+func pinTo(raw string, cands []candidate, pl planned, from provider.Protocol, offOK bool, sc *pinScope) ([]candidate, planned, int, string) {
 	want := pinnedName(raw)
+	told, uses := sc.told, sc.uses
+	name := func(w Weighed) string {
+		if told(w) {
+			return w.shown()
+		}
+		return strconv.Quote(want)
+	}
+	// notFound is the answer for no such account, naming those the caller
+	// may be told of: also the one for an account it may not be told of,
+	// so a held key learns nothing of one by naming it
+	notFound := func() string {
+		// each as the header takes it, with the name the user gave it beside
+		var have, said []string
+		for _, w := range append(slices.Clone(pl.order), pl.left...) {
+			if (w.Kind == "account" || w.Kind == "key") && w.Who != "" && told(w) && !slices.Contains(have, w.Who) {
+				have = append(have, w.Who)
+				s := w.Who
+				if n := w.shown(); n != w.Who {
+					s += " (" + n + ")"
+				}
+				said = append(said, s)
+			}
+		}
+		msg := fmt.Sprintf("%s: no account %q serves this model", AccountHeader, want)
+		if len(said) > 0 {
+			msg += "; its accounts are " + strings.Join(said, ", ")
+		}
+		return msg
+	}
 	// by its stable id too, as AccountsPath lists it: "<provider>/<id>",
 	// or the id alone; a key so, whatever it is named
 	targets := pinTargets(want, append(slices.Clone(pl.order), pl.left...))
@@ -5594,7 +5760,11 @@ func pinTo(raw string, cands []candidate, pl planned, from provider.Protocol, of
 			r, ok = restOf(c.restID())
 		}
 		if ok {
-			rests = append(rests, fmt.Sprintf("%s rests until %s (%s)", c.label(), r.Until.Format(time.RFC3339), r.Why))
+			if told(pl.order[i]) {
+				rests = append(rests, fmt.Sprintf("%s rests until %s (%s)", c.label(), r.Until.Format(time.RFC3339), r.Why))
+			} else {
+				rests = append(rests, fmt.Sprintf("%q rests until %s", want, r.Until.Format(time.RFC3339)))
+			}
 			continue
 		}
 		out, order = append(out, c), append(order, pl.order[i])
@@ -5610,51 +5780,41 @@ func pinTo(raw string, cands []candidate, pl planned, from provider.Protocol, of
 	// the plan's wording sent a user to the vendor's plan for a list
 	// magpie kept (#8603)
 	localList := func(w Weighed) string {
-		return fmt.Sprintf("%s: %s's own list of models in magpie leaves out %s. Add it in Providers → the account's Models, or with magpie provider account-models %s", AccountHeader, w.shown(), w.Model, w.Provider)
+		return fmt.Sprintf("%s: %s's own list of models in magpie leaves out %s. Add it in Providers → the account's Models, or with magpie provider account-models %s", AccountHeader, name(w), w.Model, w.Provider)
 	}
 	for _, w := range pl.left {
 		if !match(w, nil) {
 			continue
 		}
 		switch {
+		case !uses(w):
+			return nil, pl, http.StatusNotFound, notFound()
 		case w.Held:
-			return nil, pl, http.StatusForbidden, fmt.Sprintf("%s: the gateway key may not use %s's account", AccountHeader, w.shown())
-		case w.Capped > 0:
+			return nil, pl, http.StatusForbidden, fmt.Sprintf("%s: the gateway key may not use %s's account", AccountHeader, name(w))
+		case w.Capped > 0 && told(w):
 			msg, _ := cappedError(w.Model, []Weighed{w}, time.Now())
 			return nil, pl, http.StatusTooManyRequests, AccountHeader + ": " + msg + "; no other account is tried in its place"
+		case w.Capped > 0:
+			return nil, pl, http.StatusTooManyRequests, fmt.Sprintf("%s: %s is past the cap magpie sets on it; no other account is tried in its place", AccountHeader, name(w))
 		case w.Barred:
 			return nil, pl, http.StatusBadRequest, localList(w)
 		default:
-			return nil, pl, http.StatusBadRequest, fmt.Sprintf("%s: %s's plan doesn't list %s", AccountHeader, w.shown(), w.Model)
+			return nil, pl, http.StatusBadRequest, fmt.Sprintf("%s: %s's plan doesn't list %s", AccountHeader, name(w), w.Model)
 		}
 	}
 	if c, w, found := pinOff(raw, want, targets, cands, pl, from); found {
 		switch {
+		case !uses(w):
+			return nil, pl, http.StatusNotFound, notFound()
 		case !offOK:
-			return nil, pl, http.StatusForbidden, fmt.Sprintf("%s: %s is turned off in magpie, and a gateway key held to limits doesn't send to an account that is off", AccountHeader, w.shown())
+			return nil, pl, http.StatusForbidden, fmt.Sprintf("%s: %s is turned off in magpie, and a gateway key held to limits doesn't send to an account that is off", AccountHeader, name(w))
 		case w.Unlisted:
 			return nil, pl, http.StatusBadRequest, localList(w)
 		}
 		w.Unlisted = false
 		return []candidate{c}, planned{order: []Weighed{w}}, 0, ""
 	}
-	// each as the header takes it, with the name the user gave it beside
-	var have, said []string
-	for _, w := range append(slices.Clone(pl.order), pl.left...) {
-		if (w.Kind == "account" || w.Kind == "key") && w.Who != "" && !slices.Contains(have, w.Who) {
-			have = append(have, w.Who)
-			s := w.Who
-			if n := w.shown(); n != w.Who {
-				s += " (" + n + ")"
-			}
-			said = append(said, s)
-		}
-	}
-	msg := fmt.Sprintf("%s: no account %q serves this model", AccountHeader, want)
-	if len(said) > 0 {
-		msg += "; its accounts are " + strings.Join(said, ", ")
-	}
-	return nil, pl, http.StatusNotFound, msg
+	return nil, pl, http.StatusNotFound, notFound()
 }
 
 // pinnedName is the account AccountHeader names, raw as the request sent
