@@ -2294,6 +2294,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.completed", "response.incomplete", "response.failed":
 		d.endCall(emit)
 		if ev.Response.Error != nil || ev.Type == "response.failed" || ev.Response.Status == "failed" {
+			if gjson.Get(data, "response.usage").Exists() {
+				emit(Event{Kind: KUsage, Usage: ev.Response.Usage.usage()})
+			}
 			// a failed response is an error with or without the words
 			// for it, never a whole reply (#1933)
 			msg := ""
