@@ -133,7 +133,11 @@ func TestClinePassKeyAllowanceFromItsCard(t *testing.T) {
 	if len(qs) != 1 || len(qs[0].Windows) != 3 || qs[0].Balance != "$4.25" {
 		t.Fatalf("cards: %+v", qs)
 	}
-	a, ok := KeyAllowance(clinePassKey)
+	saved, err := Find(clinePassKey.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ok := KeyAllowance(*saved)
 	if used, _ := a.For("cline-pass/glm-5.3", time.Now()); !ok || used != 80 {
 		t.Fatalf("after the card's read: %v %+v", ok, a)
 	}

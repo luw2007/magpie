@@ -3,6 +3,7 @@ package provider
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -40,12 +41,23 @@ func npmClaude(t *testing.T, root, v, body string) string {
 // PATH: its `auth login` has no --claudeai.
 const oldClaude = "#!/bin/sh\n[ \"$1\" = --version ] && { echo '2.1.38 (Claude Code)'; exit 0; }\necho \"error: unknown option '--claudeai'\" >&2\nexit 1\n"
 
-// claudeOnPath makes PATH these Claude Codes, first to last, and the
-// system's own folders (none of the machine's own claude), and has the
+// claudeOnPath makes PATH these Claude Codes, first to last, and has the
 // sign-in look Claude Code up as magpie does (claudecode.Find).
 func claudeOnPath(t *testing.T, bins ...string) {
 	t.Helper()
-	t.Setenv("PATH", strings.Join(append(bins, "/usr/bin", "/bin"), string(os.PathListSeparator)))
+	tools := t.TempDir()
+	for _, name := range []string{"cat", "grep", "rm", "sleep"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(tools, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The fake CLI uses these POSIX tools, but PATH must not expose this
+	// machine's Claude Code to FindTools.
+	t.Setenv("PATH", strings.Join(append(bins, tools), string(os.PathListSeparator)))
 	proc.Forget()
 	t.Cleanup(proc.Forget)
 	old := claudeExecutable

@@ -139,6 +139,11 @@ func TestKeyCardRenamedWhenServed(t *testing.T) {
 		t.Fatal(err)
 	}
 	two := keyID("sk-two")
+	saved, err := Find("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := saved.Keys[1].ID
 	card := func(qs []SubscriptionQuota) SubscriptionQuota {
 		t.Helper()
 		for _, q := range qs {
@@ -151,8 +156,8 @@ func TestKeyCardRenamedWhenServed(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if q := card(Quotas(ctx)); q.User != "A" || q.Balance != "$0.50" {
-		t.Fatalf("read as %q %q", q.User, q.Balance)
+	if q := card(Quotas(ctx)); q.User != "A" || q.Balance != "$0.50" || q.KeyRef != ref {
+		t.Fatalf("read as %q %q (%q)", q.User, q.Balance, q.KeyRef)
 	}
 	read := hits.Load()
 	if err := RenameKey("relay", two, "B"); err != nil {

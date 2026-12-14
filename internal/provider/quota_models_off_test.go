@@ -189,7 +189,7 @@ func TestModelsOffReadsAModelByItsOwnID(t *testing.T) {
 	if _, _, err := SetModelID("relay/openrouter-4o", "claude-opus-5.5"); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := Find("relay"); err != nil || !slices.Contains(p.AccountModels[keyID("k1")], "claude-opus-5.5") {
+	if p, err := Find("relay"); err != nil || !slices.Contains(p.AccountModels[p.KeyID], "claude-opus-5.5") {
 		t.Fatalf("key one's list after SetModelID: %v (%v)", p.AccountModels, err)
 	}
 	windows := func() []QuotaWindow {

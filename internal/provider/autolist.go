@@ -213,7 +213,7 @@ func SetAutoInclude(id string, rules []string) ([]string, error) {
 	if len(rules) == 0 {
 		return nil, nil
 	}
-	return takeMatching(id, func(string) bool { return true })
+	return takeMatching(id, func(string) bool { return true }, stampEdits)
 }
 
 // takeMatching adds to the saved provider's picks the models it lists that
@@ -221,8 +221,9 @@ func SetAutoInclude(id string, rules []string) ([]string, error) {
 // answers them. The picks start from what it serves now (Exposed: the picks
 // with what withNewlyListed adds, or the vendor's list it serves with none
 // picked), so nothing served is taken away; with nothing to add nothing is
-// written.
-func takeMatching(id string, isNew func(string) bool) ([]string, error) {
+// written. stamps is whose change it is: the user's rule just set, or
+// magpie's, a list fetched (edited.go).
+func takeMatching(id string, isNew func(string) bool, stamps stampMode) ([]string, error) {
 	p, err := Find(id)
 	if err != nil {
 		return nil, err
@@ -271,6 +272,7 @@ func takeMatching(id string, isNew func(string) bool) ([]string, error) {
 	for _, m := range avail {
 		q.PickedFrom = append(q.PickedFrom, m.ID)
 	}
+	f.stamps = stamps
 	if err := store(f); err != nil {
 		return nil, err
 	}
@@ -317,10 +319,12 @@ func refreshDueLists(ctx context.Context, now time.Time) []string {
 	// the user's own providers alone, as All lists them: only those keep a
 	// list on a schedule (ownList), and All asks every agent for its
 	// sign-in, the Claude keychain's `security` among them, each minute
-	// of an idle magpie (#3185)
-	f := load()
-	own, _ := ownOf(f)
-	for _, p := range ordered(own, f.Order) {
+	// of an idle magpie (#3185). ownStored's, parsed once until
+	// providers.json changes, not the file parsed again each minute; it is
+	// shared, so ordered sorts a copy of the list, and one fetched is
+	// fetched from a copy of its own (clone)
+	own := ownStored()
+	for _, p := range ordered(slices.Clone(own.own), own.order) {
 		every := p.RefreshInterval()
 		// a list saved before lists kept the models made for other APIs
 		// (embeddings, rerank, speech, transcriptions), or one saved by
@@ -354,6 +358,7 @@ func refreshDueLists(ctx context.Context, now time.Time) []string {
 			return asked
 		}
 		asked = append(asked, p.ID)
+		p := p.clone()
 		fctx, cancel := context.WithTimeout(ctx, time.Minute)
 		ms, dropped, taken, err := p.RefetchTaking(fctx)
 		cancel()

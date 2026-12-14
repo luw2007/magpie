@@ -28,7 +28,12 @@ func TestAtOnceKeepsFirstInUserOrder(t *testing.T) {
 		if err := provider.Save(p); err != nil {
 			t.Fatal(err)
 		}
-		if err := provider.SetAccountOrder(p.ID, []string{provider.KeyID("third"), provider.KeyID("first"), provider.KeyID("second")}); err != nil {
+		saved, err := provider.Find(p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := saved.KeyList()
+		if err := provider.SetAccountOrder(p.ID, []string{keys[2].ID, keys[0].ID, keys[1].ID}); err != nil {
 			t.Fatal(err)
 		}
 		got, err := provider.Find(p.ID)
@@ -58,20 +63,20 @@ func TestAtOnceKeepsFirstInUserOrder(t *testing.T) {
 			slices.Sort(kept)
 			return kept, reserve
 		}
-		want := []string{provider.KeyID("first"), provider.KeyID("third")}
+		want := []string{keys[0].ID, keys[2].ID}
 		slices.Sort(want)
-		if kept, reserve := split(); !slices.Equal(kept, want) || reserve != provider.KeyID("second") {
+		if kept, reserve := split(); !slices.Equal(kept, want) || reserve != keys[1].ID {
 			t.Fatalf("mode=%q: kept %v, reserve %s; want the first two as dragged, third and first", mode, kept, reserve)
 		}
 		// the first in the list resting: the next takes its seat
 		restingUntil.Lock()
-		k := p.ID + "#" + provider.KeyID("third")
+		k := p.ID + "#" + keys[2].ID
 		restingUntil.m[k] = time.Now().Add(time.Hour)
 		restingUntil.note[k] = Rest{Why: failOther, Status: 500, Key: k}
 		restingUntil.Unlock()
-		want = []string{provider.KeyID("first"), provider.KeyID("second")}
+		want = []string{keys[0].ID, keys[1].ID}
 		slices.Sort(want)
-		if kept, reserve := split(); !slices.Equal(kept, want) || reserve != provider.KeyID("third") {
+		if kept, reserve := split(); !slices.Equal(kept, want) || reserve != keys[2].ID {
 			t.Fatalf("mode=%q, third resting: kept %v, reserve %s", mode, kept, reserve)
 		}
 		restingUntil.Lock()

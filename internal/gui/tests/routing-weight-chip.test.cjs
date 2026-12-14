@@ -82,8 +82,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.locator(".rt-prov span").filter({ hasText: chip[lang] }).first().waitFor();
       await openPane(page, "live");
       const say = (key, vars = {}) => page.evaluate(([lang, key, vars]) => ((lang !== "en" && I18N[lang]?.[key]) || key).replace(/\{(\w+)\}/g, (_, k) => vars[k]), [lang, key, vars]);
-      assert.equal((await page.locator(".rt-mode").textContent()).trim(),
-        await say("Requests spread over the keys or accounts by the weight set beside each: one weighing 3 takes three requests for every one weighing 1 takes, evenly over a few requests. One that fails is passed over while it rests, and the others share its requests; a conversation stays with it as Stays says."));
+      // one short line, the whole of it its title (Dark_Modest on Discord)
+      assert.equal((await page.locator(".rt-mode").textContent()).trim(), await say("Requests are shared by the weight set beside each."));
+      assert.equal(await page.locator(".rt-mode").getAttribute("title"), await say("Requests spread over the keys or accounts by the weight set beside each: one weighing 3 takes three requests for every one weighing 1 takes, evenly over a few requests. One that fails is passed over while it rests, and the others share its requests; a conversation stays with it as Stays says."));
       // the story says whose share went first
       await page.locator(".rt-steps li.why").first().waitFor();
       assert.equal((await page.locator(".rt-steps li.why").first().textContent()).trim(),
@@ -108,9 +109,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await openPane(page, "live");
       await page.locator(".rt-hub i").filter({ hasText: smart[lang] }).waitFor();
       assert.equal((await page.locator(".rt-hub i").textContent()).trim(), smart[lang]);
-      assert.equal((await page.locator(".rt-mode").textContent()).trim(),
-        await page.evaluate(([lang, key]) => (lang !== "en" && I18N[lang]?.[key]) || key, [lang,
-          "Quota first: keys that suit the request go first — one made for the model's own API — then in their order. One resting after a failure goes last."]));
+      const say = (key) => page.evaluate(([lang, key]) => (lang !== "en" && I18N[lang]?.[key]) || key, [lang, key]);
+      assert.equal((await page.locator(".rt-mode").textContent()).trim(), await say("Keys that suit the request go first, then in their order."));
+      assert.equal(await page.locator(".rt-mode").getAttribute("title"),
+        await say("Quota first: keys that suit the request go first — one made for the model's own API — then in their order. One resting after a failure goes last."));
       assert.deepEqual(errors, []);
     });
   }

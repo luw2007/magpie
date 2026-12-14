@@ -42,7 +42,7 @@ func TestAddCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "relay-copy" || c.Name != "Relay copy" || c.Key != "sk-1" || c.KeyName != "main" || len(c.Keys) != 1 || c.Keys[0].Key != "sk-2" ||
+	if id != "relay-copy" || c.Name != "Relay copy" || c.Key != "sk-1" || c.KeyName != "main" || len(c.Keys) != 2 || c.Keys[0].Key != "sk-1" || c.Keys[1].Key != "sk-2" ||
 		c.Routing != "rotate" || c.BalanceToken != "tok" || c.AccessKeyID != "AK-1" || c.SecretAccessKey != "SK-1" || c.SessionToken != "ST-1" || !slices.Equal(c.Fallback, src.Fallback) || c.BalanceURL != src.BalanceURL {
 		t.Fatalf("copy: %+v", c)
 	}
@@ -54,7 +54,7 @@ func TestAddCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := Find(id); id != "relay-copy-2" || c.Name != "Relay copy 2" || c.Key != "sk-9" || len(c.Keys) != 0 || c.BalanceToken != "" {
+	if c, _ := Find(id); id != "relay-copy-2" || c.Name != "Relay copy 2" || c.Key != "sk-9" || len(c.Keys) != 1 || c.Keys[0].Key != "sk-9" || c.BalanceToken != "" {
 		t.Fatalf("second copy %s: %+v", id, c)
 	}
 	if _, err := AddCopy(form, "nope"); err == nil {

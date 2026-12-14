@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -55,7 +56,11 @@ func (l *Library) takeEdits(targets []*Target, res *Result) {
 			if t.Skills == "" || t.indexed() || t.Unreached != nil || !s.gives(t.Agent.ID) {
 				continue
 			}
-			p := filepath.Join(t.Skills, s.Name)
+			p := skillPath(t, s.Name)
+			// A copy from before Crush's matching folders may hold an edit.
+			if _, err := os.Lstat(p); os.IsNotExist(err) {
+				p = filepath.Join(t.Skills, s.Name)
+			}
 			// an agent in WSL linked to magpie's copy there: an edit made
 			// through the link is in that copy (wsl_skills.go)
 			if t.Store != "" && ours(p, s.Name) && linked(p) {
@@ -111,6 +116,16 @@ func (l *Library) takeEdits(targets []*Target, res *Result) {
 				l.untouched[p] = true
 			case !sameAsLibrary(p, lib):
 				edits = append(edits, edit{agent, p, at})
+			}
+		}
+		// An interrupted Crush migration may leave both entries. Read the
+		// older folder too before syncSkills removes it.
+		for _, t := range targets {
+			if baseID(t) != "crush" || t.Skills == "" || t.Unreached != nil || !s.gives(t.Agent.ID) {
+				continue
+			}
+			if old := filepath.Join(t.Skills, s.Name); old != skillPath(t, s.Name) {
+				other(t.Agent.ID, old)
 			}
 		}
 		// the shared copy (#4958), in ~/.agents/skills where no link could
@@ -215,7 +230,7 @@ func changedAt(dir string) (time.Time, error) {
 		if err != nil {
 			return err
 		}
-		if p != dir && skipInSkill(d.Name()) {
+		if p != dir && SkipInSkill(d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -233,8 +248,18 @@ func changedAt(dir string) (time.Time, error) {
 	return at, err
 }
 
-func skipInSkill(name string) bool {
-	return name == marker || name == ".git" || name == ".DS_Store"
+// SkipInSkill is whether a name in a skill folder is not part of the
+// skill: magpie's mark on a copy it made, version control's folder, and
+// what a file manager writes into a folder the user opened — Finder's
+// .DS_Store, Windows Explorer's desktop.ini and Thumbs.db, whose case
+// isn't fixed. Every walker of a skill's files leaves the same ones out,
+// so its hash, its tree, a copy of it and a bundle of it agree, and none
+// of them counts as a change the user made to the skill.
+func SkipInSkill(name string) bool {
+	return name == marker || name == ".git" ||
+		strings.EqualFold(name, ".DS_Store") ||
+		strings.EqualFold(name, "desktop.ini") ||
+		strings.EqualFold(name, "Thumbs.db")
 }
 
 // keepLibrarySkill copies the library's skill to the backups before an
@@ -257,7 +282,7 @@ func mirrorDir(from, to string) error {
 			return err
 		}
 		rel, _ := filepath.Rel(from, p)
-		if p != from && skipInSkill(d.Name()) {
+		if p != from && SkipInSkill(d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -307,7 +332,7 @@ func mirrorDir(from, to string) error {
 		if err != nil || p == to {
 			return err
 		}
-		if skipInSkill(d.Name()) {
+		if SkipInSkill(d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

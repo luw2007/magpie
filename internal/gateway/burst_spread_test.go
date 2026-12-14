@@ -327,7 +327,7 @@ func TestABurstKeepsAKeptConversation(t *testing.T) {
 // (within a tenth): one with markedly more of its week left per hour
 // takes them all, as pace says.
 func TestBurstSpreadsOnlyOverAlikePaces(t *testing.T) {
-	cs := []candidate{{p: provider.Provider{ID: "ag", Key: "k1"}, rest: "ag#1"}, {p: provider.Provider{ID: "ag", Key: "k2"}, rest: "ag#2"}}
+	cs := []candidate{{p: provider.Provider{ID: "ag", Key: "k1", KeyID: "1"}, rest: "ag#1"}, {p: provider.Provider{ID: "ag", Key: "k2", KeyID: "2"}, rest: "ag#2"}}
 	for _, tc := range []struct {
 		paces  [2]float64
 		spread bool

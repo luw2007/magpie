@@ -374,7 +374,7 @@ func TestTencentPlanMovedFromLkeap(t *testing.T) {
 		t.Fatalf("a China 企业版 key asked at %s", got.Chat)
 	}
 	// another preset's key plan named so is its own
-	if v := normalize(Provider{ID: "v", Preset: "volcengine", Chat: "https://ark.cn-beijing.volces.com/api/coding/v3", KeyPlan: "enterprise"}); v.KeyPlan != "enterprise" {
+	if v := normalize(Provider{ID: "v", Preset: "volcengine", Chat: "https://ark.cn-beijing.volces.com/api/coding/v3", Key: "sk-v", Keys: []KeyAccount{{Key: "sk-v", Plan: "enterprise"}}}); v.KeyPlan != "enterprise" {
 		t.Fatalf("volcengine: %q", v.KeyPlan)
 	}
 	// an import link made when 企业版 China was a region of its own

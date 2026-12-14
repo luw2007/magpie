@@ -262,7 +262,13 @@ func TestLanesCountWithNoLimit(t *testing.T) {
 	gw := httptest.NewServer(s.Handler())
 	t.Cleanup(gw.Close)
 	t.Cleanup(func() { close(v.quit) })
-	lane := func() Lane { return s.Lanes()["slow#"+provider.KeyID("k")] }
+	lane := func() Lane {
+		p, err := provider.Find("slow")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Lanes()["slow#"+p.KeyID]
+	}
 	replies := make(chan error, 3)
 	for _, tag := range []string{"a", "b", "c"} {
 		body := `{"model":"slow/m","stream":true,"messages":[{"role":"user","content":"` + tag + `"}]}`

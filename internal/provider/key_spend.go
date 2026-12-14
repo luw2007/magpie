@@ -146,6 +146,11 @@ func (c SpendCap) monthlyWindow(now time.Time) (start, reset time.Time) {
 
 // KeySpendCap is the spend cap of p's key keyID, and whether it has one.
 func (p Provider) KeySpendCap(keyID string) (SpendCap, bool) {
+	if p.Account == nil {
+		if ref, found := p.accountRef(keyID); found {
+			keyID = ref
+		}
+	}
 	c, ok := p.KeySpendCaps[strings.ToLower(keyID)]
 	return c, ok && c.USD > 0
 }

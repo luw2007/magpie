@@ -252,8 +252,18 @@ func withAccountNames(qs []SubscriptionQuota) []SubscriptionQuota {
 func withKeyNames(qs []SubscriptionQuota) []SubscriptionQuota {
 	out := slices.Clone(qs)
 	for i, q := range out {
-		if q.Key != "" && q.From == "" {
-			out[i].User = KeyShownOf(q.Provider, q.Key, q.User)
+		if q.Key == "" || q.From != "" {
+			continue
+		}
+		out[i].User = KeyShownOf(q.Provider, q.Key, q.User)
+		if p := lookIn(sharedAll(), q.Provider); p != nil {
+			ref := strings.ToLower(q.Key)
+			if id, ok := p.KeyFingerprints[ref]; ok {
+				ref = id
+			}
+			if k, ok := p.KeyAccountOf(ref); ok {
+				out[i].KeyRef = k.ID
+			}
 		}
 	}
 	return out

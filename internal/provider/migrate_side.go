@@ -210,7 +210,7 @@ func init() {
 	// the plugin reads cursor-agent's token as the built-in does.
 	movers["cursor"] = &mover{
 		pkg:    "@magpie-community/opencode-cursor-auth",
-		min:    "0.2.75", // 0.2.75: the sign-in poll sends Content-Type alone, as cursor-agent does (plugins#2050, #2146); the reasons for earlier mins are in this line's git history
+		min:    "0.2.84", // 0.2.84: Free plan "Model unavailable on Free" answers 403 instead of 429 quota (plugins#2507, plugins#2509); the reasons for earlier mins are in this line's git history
 		agents: []string{"cursor"},
 		out: func() ([]Moving, error) {
 			if CursorExecutable() == "" || cursorSignedOut() {

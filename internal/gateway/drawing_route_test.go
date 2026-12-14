@@ -262,8 +262,7 @@ func TestCodexDrawingDoesNotRetryThroughSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.Keys[0].Key = "wrong"
-	if err := provider.Save(*p); err != nil {
+	if _, _, err := provider.ReplaceKey("main", p.Keys[0].ID, "wrong"); err != nil {
 		t.Fatal(err)
 	}
 	st := settings.Load()

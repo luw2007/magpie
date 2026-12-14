@@ -85,6 +85,10 @@ type KeyInfo struct {
 	// with, where it isn't the provider's (key_access_key.go); nil with
 	// none.
 	AccessKey *KeyAccessKeyInfo `json:"accessKey,omitempty"`
+	// Qianfan is the Baidu Cloud console sign-in of its own account its
+	// Token Plan is read with, where it isn't the provider's
+	// (qianfan_plan.go); nil with none.
+	Qianfan *KeySignInInfo `json:"qianfan,omitempty"`
 }
 
 // KeySpend is a key's spend cap as its row tells it: the cap, what magpie
@@ -104,7 +108,7 @@ type KeySpend struct {
 // counts, still go to the key (xzhih on X, #7773).
 type KeyCapState struct {
 	Used float64   `json:"used"`
-	Cap  int       `json:"cap"`
+	Cap  float64   `json:"cap"`
 	Back time.Time `json:"back,omitzero"`
 	Free []string  `json:"free,omitempty"`
 }
@@ -289,7 +293,11 @@ func (p Provider) keyIdentity(key string) string {
 		return ""
 	}
 	if p.Key == key && p.KeyID != "" {
-		return p.KeyID
+		for _, k := range p.Keys {
+			if k.ID == p.KeyID && k.Key == key {
+				return p.KeyID
+			}
+		}
 	}
 	for _, k := range p.Keys {
 		if k.Key == key && k.ID != "" {
@@ -405,9 +413,11 @@ func (p *Provider) normalizeKeys() {
 
 // SelectedKey returns metadata for the runtime credential.
 func (p Provider) SelectedKey() KeyAccount {
-	for _, k := range p.Keys {
-		if k.ID == p.KeyID {
-			return k
+	if p.KeyID != "" {
+		for _, k := range p.Keys {
+			if k.ID == p.KeyID {
+				return k
+			}
 		}
 	}
 	return KeyAccount{ID: p.KeyID, Name: p.KeyName, Key: p.Key, Protocol: p.KeyProtocol, Weight: p.KeyWeight, Plan: p.KeyPlan}
@@ -420,9 +430,21 @@ func (p *Provider) setFirst(k KeyAccount) {
 	p.KeyName, p.KeyProtocol, p.KeyWeight, p.KeyPlan = k.Name, k.Protocol, k.Weight, k.Plan
 }
 
+// KeyList is a provider's keys, in the order requests try them.
 func (p Provider) KeyList() []KeyInfo {
 	p.Keys = append([]KeyAccount(nil), p.Keys...)
-	p.normalizeKeys()
+	// A saved provider has stable IDs. A bare constructor is only a view,
+	// so keep its legacy fingerprints deterministic rather than minting a
+	// different transient ID on every KeyList call.
+	p.mergeKey()
+	for i := range p.Keys {
+		if p.Keys[i].ID == "" {
+			p.Keys[i].ID = keyID(p.Keys[i].Key)
+		}
+	}
+	if p.KeyID == "" && p.Key != "" {
+		p.KeyID = keyID(p.Key)
+	}
 	var out []KeyInfo
 	for _, k := range p.Keys {
 		out = append(out, KeyInfo{
@@ -439,6 +461,7 @@ func (p Provider) KeyList() []KeyInfo {
 			OffUntil:    keyOffUntil(k),
 			AccessKey:   p.keyAccessKeyInfo(k.Key),
 			BalanceAuth: p.keyBalanceAuthInfo(k.Key),
+			Qianfan:     p.qianfanKeyInfo(k.Key),
 		})
 	}
 	return out
@@ -453,7 +476,7 @@ func (p Provider) KeysOn() []KeyAccount {
 	var out []KeyAccount
 	seen := make(map[string]bool, len(p.Keys)+1)
 	if p.KeyID == "" && p.Key != "" && !slices.ContainsFunc(p.Keys, func(k KeyAccount) bool { return k.Key == p.Key }) {
-		out = append(out, KeyAccount{Key: p.Key}) // unsaved constructor only
+		out = append(out, p.first()) // unsaved constructor only
 		seen[p.Key] = true
 	}
 	for _, k := range p.Keys {
@@ -729,6 +752,9 @@ func SetKeyWeight(id, keyRef string, weight int) error {
 // WithKey is p using key k: at its plan's endpoints and narrowed to its
 // protocol when it has one.
 func (p Provider) WithKey(k KeyAccount) Provider {
+	if k.ID == "" {
+		k.ID = p.keyIdentity(k.Key)
+	}
 	p.setFirst(k)
 	p = p.atKeyPlan(k.Plan)
 	p.keyView = true
@@ -795,14 +821,29 @@ func setKeyOn(id, ref string, on bool, until string) error {
 	})
 }
 
+// RemoveKey forgets a key. The last key in use stays: turn another on first.
 func RemoveKey(id, ref string) error {
-	return editKey(id, ref, func(p *Provider, i int) error {
-		if !p.Keys[i].Off && len(p.KeysOn()) == 1 {
-			return errors.New("that's the only key in use; turn another on before removing it")
-		}
-		p.Keys = slices.Delete(p.Keys, i, i+1)
-		return nil
-	})
+	p, err := Find(id)
+	if err != nil {
+		return err
+	}
+	i, ok := findKey(p, ref)
+	if !ok {
+		return fmt.Errorf("%s has no such key", p.Name)
+	}
+	if !p.Keys[i].Off && len(p.KeysOn()) == 1 {
+		return errors.New("that's the only key in use; turn another on before removing it")
+	}
+	gone := p.Keys[i].Key
+	if p.KeyID == p.Keys[i].ID || p.Key == gone {
+		p.Key, p.KeyID = "", ""
+	}
+	p.Keys = slices.Delete(p.Keys, i, i+1)
+	if err := Save(*p); err != nil {
+		return err
+	}
+	// Its own account's sign-in goes with it (qianfan_plan.go).
+	return forgetQianfanKeys(id, keyID(gone))
 }
 
 func RenameKey(id, ref, name string) error {
@@ -818,7 +859,7 @@ func (k KeyAccount) AllowsModel(model string) bool {
 // keys, some dead): those named by id that it has. One key in use always
 // stays: removing every key in use is refused.
 func RemoveKeys(id string, refs []string) (removed int, err error) {
-	var n int
+	var goneIDs []string
 	err = func() error {
 		p, err := Find(id)
 		if err != nil {
@@ -831,12 +872,16 @@ func RemoveKeys(id string, refs []string) (removed int, err error) {
 		var kept []KeyAccount
 		for _, k := range p.Keys {
 			if gone[k.ID] {
-				n++
+				removed++
+				goneIDs = append(goneIDs, keyID(k.Key))
+				if p.KeyID == k.ID || p.Key == k.Key {
+					p.Key, p.KeyID = "", ""
+				}
 				continue
 			}
 			kept = append(kept, k)
 		}
-		if n == 0 {
+		if removed == 0 {
 			return fmt.Errorf("%s has none of these keys", p.Name)
 		}
 		p.Keys = kept
@@ -848,7 +893,8 @@ func RemoveKeys(id string, refs []string) (removed int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	return n, nil
+	// Their own accounts' sign-ins go with them (qianfan_plan.go).
+	return removed, forgetQianfanKeys(id, goneIDs...)
 }
 
 // KeyBinding is the quota pools and model scope a key is set to.
@@ -934,10 +980,16 @@ func ReplaceKey(id, keyRef, key string) (was, now string, err error) {
 	if p.HasKey(key) {
 		return "", "", fmt.Errorf("%s already has this key", p.Name)
 	}
-	p.rememberKeyFingerprint(p.Keys[i].Key, p.Keys[i].ID)
+	old := p.Keys[i].Key
+	p.rememberKeyFingerprint(old, p.Keys[i].ID)
 	p.Keys[i].Key = key
 	if p.KeyID == p.Keys[i].ID {
 		p.Key = key
 	}
-	return was, now, Save(*p)
+	if err := Save(*p); err != nil {
+		return "", "", err
+	}
+	// Save moves a Qianfan sign-in by credential fingerprint while preserving
+	// every persisted provider setting under the stable identity above.
+	return was, now, nil
 }

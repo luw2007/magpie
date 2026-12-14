@@ -788,7 +788,7 @@ func (e *geminiEncoder) chunk(parts []map[string]any, finish string, usage map[s
 	if finish != "" {
 		cand["finishReason"] = finish
 	}
-	msg := map[string]any{"candidates": []map[string]any{cand}, "modelVersion": e.model, "responseId": e.id}
+	msg := map[string]any{"candidates": []map[string]any{cand}, "modelVersion": e.w.modelName(e.model), "responseId": e.id}
 	if usage != nil {
 		msg["usageMetadata"] = usage
 	}
@@ -858,11 +858,18 @@ func (e *geminiEncoder) event(ev Event) {
 		e.flushTool()
 		if g := grounding([]Part{{Kind: Search, Text: ev.Text, Hits: ev.Hits}}); g != nil {
 			e.w.event("", map[string]any{"candidates": []map[string]any{{"content": map[string]any{"role": "model", "parts": []map[string]any{}},
-				"index": 0, "groundingMetadata": g}}, "modelVersion": e.model, "responseId": e.id})
+				"index": 0, "groundingMetadata": g}}, "modelVersion": e.w.modelName(e.model), "responseId": e.id})
 		}
 	case KError:
 		code := cmp.Or(ev.Status, 502)
-		e.w.event("", map[string]any{"error": map[string]any{"code": code, "message": ev.Text, "status": geminiStatus(code)}})
+		failed := map[string]any{"code": code, "message": ev.Text, "status": geminiStatus(code)}
+		if ev.VendorCode != "" {
+			// the vendor's own code, as Google says its own reason
+			// (google.rpc.ErrorInfo): insufficient_quota is an account out
+			// of credit, where 429 alone said a rate limit (#9421)
+			failed["details"] = []any{map[string]any{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": ev.VendorCode}}
+		}
+		e.w.event("", map[string]any{"error": failed})
 	}
 	e.col.add(ev)
 }

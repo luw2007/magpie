@@ -49,6 +49,13 @@ type pluginSubJSON struct {
 	// Options are the switches the plugin declares (auth.options, #2038),
 	// each with where it stands now
 	Options []pluginOptionJSON `json:"options,omitempty"`
+	// Risk is its package.json declaring that its vendor may ban an
+	// account used through magpie (magpie.providers.<id>.risk, #9171),
+	// and RiskNote the plugin's own words on it, plain text ("" for
+	// magpie's): the Ban risk mark and the first sign-in's warning
+	// (riskmark.js), beside those magpie gives its own subscriptions
+	Risk     bool   `json:"risk,omitempty"`
+	RiskNote string `json:"riskNote,omitempty"`
 }
 
 // pluginOptionJSON is a plugin's option with the user's value, else its
@@ -93,10 +100,12 @@ func pluginSubs() []pluginSubJSON {
 		for _, o := range pp.Options {
 			opts = append(opts, pluginOptionJSON{o, plugin.OptionOn(chosen, pp.ID, o)})
 		}
+		risk, note := plugin.ProviderRisk(pp.Spec, pp.ID)
 		out = append(out, pluginSubJSON{
 			ID: provider.PluginID(pp.ID), PID: pp.ID, Name: pp.Name, Icon: pluginIcon(pp), Spec: pp.Spec,
 			Methods: pp.Methods, SignedIn: pp.SignedIn, Single: pp.Single, Keys: len(pp.Accounts) > 0 && !slices.ContainsFunc(pp.Accounts, func(a plugin.Account) bool { return a.Type != "api" }), Models: len(pp.Models), Options: opts,
 			Importable: pp.Importable, ImportFrom: pp.ImportFrom, ImportFroms: pp.ImportFroms,
+			Risk: risk, RiskNote: note,
 		})
 	}
 	return out
@@ -346,7 +355,14 @@ func pluginsState(ctx context.Context, w Windows) pluginsJSON {
 			break
 		}
 	}
-	looks := plugin.PendingUpdates().Looked
+	pu := plugin.PendingUpdates()
+	looks := pu.Looked
+	// the last look reaches the Installed list too, so its update controls do
+	// not wait for the slower /api/plugins/git ask or disappear after a restart
+	pending := map[string]plugin.Waiting{}
+	for _, wt := range pu.Waiting {
+		pending[wt.Spec] = wt
+	}
 	for _, e := range l.Plugins {
 		j := pluginEntryJSON{Entry: e, Error: errs[e.Spec], Providers: names[e.Spec], Version: plugin.Installed(e.Spec), Named: answered, OwnName: plugin.InstalledName(e.Spec), Auto: plugin.AutoUpdates(e), Pinned: plugin.Pinned(e.Spec)}
 		if plugin.Gateway(plugin.Target(e.Spec)) != "" {
@@ -370,7 +386,11 @@ func pluginsState(ctx context.Context, w Windows) pluginsJSON {
 			j.Package = plugin.Name(e.Spec)
 			j.Commit = plugin.ShortCommit(plugin.GitCommit(e.Spec))
 			if j.Pin = plugin.GitPin(e.Spec); j.Pin == "" {
-				j.Head = plugin.ShortCommit(plugin.GitHeadCached(e.Spec))
+				head := plugin.GitHeadCached(e.Spec)
+				if wt, ok := pending[e.Spec]; head == "" && ok && wt.Git {
+					head = wt.Latest
+				}
+				j.Head = plugin.ShortCommit(head)
 			}
 		}
 		if u, ok := plugin.LastUpdated(plugin.Name(e.Spec), time.Now().Add(-autoUpdatedFor)); ok && !plugin.IsPath(e.Spec) {
@@ -516,6 +536,9 @@ func pluginListings(ctx context.Context, wait bool) []pluginListingJSON {
 	if wait {
 		ls = plugin.MarketWait(ctx)
 	}
+	// a package magpie offers nobody new (agy-cli, not on npm) is left
+	// out unless it is installed here (iGuangAI on X)
+	ls = plugin.Offered(ls)
 	names := make([]string, 0, len(ls))
 	for _, l := range ls {
 		names = append(names, l.Package)
@@ -614,7 +637,7 @@ func pluginMarketState(ctx context.Context, w Windows) pluginMarketJSON {
 	var st pluginsJSON
 	done := make(chan struct{})
 	go func() { st = pluginsState(ctx, w); close(done) }()
-	ls = plugin.Market(ctx)
+	ls = plugin.Offered(plugin.Market(ctx))
 	names := []string{}
 	for _, l := range ls {
 		names = append(names, l.Package)

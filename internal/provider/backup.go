@@ -94,11 +94,11 @@ func RestoreConfiguration(ps []Provider, gs []Group, sources []UsageSource, pool
 // brings them from another computer. Omitted keys and secrets are kept
 // (KeepSecrets, preserveBackupKeys); a keyed configuration holding none
 // explicitly clears them. MirrorConfiguration also retains the linked usage
-// sources and quota pools. KeepLogin, KeepLoginAs, SwitchOnly, AutoSwitch,
-// RestartApp and KeepSelf remain this computer's own state: one person
-// signs in to a personal account at home and a work account at the office.
-// Providers kept here by OnThisDevice (ThisDevice, or loopback-only unless
-// SyncLocal) are neither replaced nor removed; their source and pool
+// sources and quota pools. KeepLogin, KeepLoginAs, SwitchOnly, Isolated,
+// AutoSwitch, RestartApp and KeepSelf remain this computer's own state: one
+// person signs in to a personal account at home and a work account at the
+// office. Providers kept here by OnThisDevice (ThisDevice, or loopback-only
+// unless SyncLocal) are neither replaced nor removed; their source and pool
 // dependencies stay too.
 func Mirror(ps []Provider, gs []Group) error { return mirror(ps, gs, false) }
 
@@ -202,8 +202,10 @@ func MirrorConfiguration(ps []Provider, gs []Group, sources []UsageSource, pools
 			preserveBackupKeys(&p, h, keyed)
 			p.KeepLogin, p.KeepLoginAs, p.SwitchOnly, p.RestartApp = h.KeepLogin, h.KeepLoginAs, h.SwitchOnly, h.RestartApp
 			p.KeepSelf, p.AutoSwitch, p.AutoSwitchSet = h.KeepSelf, h.AutoSwitch, h.AutoSwitchSet
+			p.Isolated = h.Isolated
 		} else {
 			p.KeepLoginAs = "" // an account signed in on the other computer
+			p.Isolated = false // the other computer's Claude Code, not this one's
 			p.KeepSelf = false // kept on the other computer, of a magpie that isn't this one
 			// automatic switching is turned on here only by a word given here
 			p.AutoSwitch, p.AutoSwitchSet = false, false
@@ -217,6 +219,8 @@ func MirrorConfiguration(ps []Provider, gs []Group, sources []UsageSource, pools
 	}
 	before := f.Groups
 	f.Groups = slices.DeleteFunc(slices.Clone(gs), func(g Group) bool { return g.ID == "" || g.ID != GroupSlug(g.ID) })
+	// each as edited on the computer it came from, not here now
+	f.stamps = stampGiven
 	if err = validateBackupReferences(f); err != nil {
 		return err
 	}

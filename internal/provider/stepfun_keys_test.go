@@ -235,7 +235,15 @@ func TestStepPlanEachKey(t *testing.T) {
 	}
 	// nor does routing weigh the key by the sign-in's windows (40% of the
 	// five hours used): it goes by what was read last
-	sk := p.WithKey(KeyAccount{Name: "second", Key: second})
+	saved, err := Find(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, ok := findKey(saved, keyID(second))
+	if !ok {
+		t.Fatal("second key missing")
+	}
+	sk := saved.WithKey(saved.Keys[i])
 	forgetKeyAllowances()
 	KeyAllowance(sk)
 	waitRead(t)
