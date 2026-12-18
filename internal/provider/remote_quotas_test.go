@@ -20,7 +20,7 @@ import (
 type fakePeer struct {
 	sync.Mutex
 	cards     []SubscriptionQuota
-	histories []QuotaHistory
+	hist      []QuotaHistory
 	status    int
 	gets      int
 	refreshes []string // provider|user of each refresh asked
@@ -93,7 +93,7 @@ func (f *fakePeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + RemoteRefreshPath:
 		f.refreshes = append(f.refreshes, r.URL.Query().Get("provider")+"|"+r.URL.Query().Get("user"))
 	case "GET /v1/magpie/quotas/history":
-		hs := f.histories
+		hs := f.hist
 		if hs == nil {
 			hs = []QuotaHistory{{Provider: "codex", User: "a@x.com", Lines: []QuotaLine{{Name: "5h"}}}}
 		}
@@ -334,8 +334,8 @@ func TestRemoteQuotaHistories(t *testing.T) {
 // must both survive the remote boundary with the same identity for the curve.
 func TestRemotePoolCardAndHistory(t *testing.T) {
 	peer := &fakePeer{
-		cards:     []SubscriptionQuota{{PoolRef: "max", SourceRef: "relay", AccountID: "101", Name: "Relay Max", Status: "measured", Windows: []QuotaWindow{{Name: "5 hours", Used: 40}}}},
-		histories: []QuotaHistory{{PoolRef: "max", SourceRef: "relay", AccountID: "101", Lines: []QuotaLine{{Name: "5 hours", Points: []QuotaPoint{{Left: 60}}}}}},
+		cards: []SubscriptionQuota{{PoolRef: "max", SourceRef: "relay", AccountID: "101", Name: "Relay Max", Status: "measured", Windows: []QuotaWindow{{Name: "5 hours", Used: 40}}}},
+		hist:  []QuotaHistory{{PoolRef: "max", SourceRef: "relay", AccountID: "101", Lines: []QuotaLine{{Name: "5 hours", Points: []QuotaPoint{{Left: 60}}}}}},
 	}
 	remoteQuotaHome(t, peer)
 	got := RemoteCards(context.Background())

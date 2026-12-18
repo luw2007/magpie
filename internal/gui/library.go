@@ -21,6 +21,7 @@ import (
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
+	"github.com/yetone/magpie/internal/skillscan"
 )
 
 // The problems of the last change to the library stay on the page until the
@@ -275,6 +276,7 @@ func revealable(v *library.View) []string {
 
 func libraryRoutes(mux *http.ServeMux, w Windows) {
 	libShareRoutes(mux)
+	libraryUnusedRoutes(mux)
 	browserRoutes(mux, w)
 	memoryRoutes(mux)
 	memoryDistillRoutes(mux)
@@ -352,6 +354,50 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 		}
 		writeJSON(rw, m)
 	})
+	// the plugin check (library.ScanPlugin): every library Claude Code
+	// plugin's summary, or one's findings by its name. Its files as
+	// installed here; nothing is fetched (gandli on X).
+	mux.HandleFunc("GET /api/library/check/plugins", func(rw http.ResponseWriter, r *http.Request) {
+		if name := r.URL.Query().Get("name"); name != "" {
+			rep, err := library.ScanPlugin(name)
+			if err != nil {
+				fail(rw, err)
+				return
+			}
+			writeJSON(rw, rep)
+			return
+		}
+		m, err := library.ScanPlugins()
+		if err != nil {
+			fail(rw, err)
+			return
+		}
+		writeJSON(rw, m)
+	})
+	// the check of the prompts handed to agents as text
+	// (library.ScanSubagent, ScanCommand): every library subagent's or
+	// slash command's summary, or one's findings by its name (gandli on X)
+	checkOf := func(one func(string) (*skillscan.Report, error), all func() (map[string]library.ScanSummary, error)) http.HandlerFunc {
+		return func(rw http.ResponseWriter, r *http.Request) {
+			if name := r.URL.Query().Get("name"); name != "" {
+				rep, err := one(name)
+				if err != nil {
+					fail(rw, err)
+					return
+				}
+				writeJSON(rw, rep)
+				return
+			}
+			m, err := all()
+			if err != nil {
+				fail(rw, err)
+				return
+			}
+			writeJSON(rw, m)
+		}
+	}
+	mux.HandleFunc("GET /api/library/check/subagents", checkOf(library.ScanSubagent, library.ScanSubagents))
+	mux.HandleFunc("GET /api/library/check/commands", checkOf(library.ScanCommand, library.ScanCommands))
 	// a market server's check before it is added, filled in as adding it
 	// would: its package is read only where a runner keeps it already
 	mux.HandleFunc("POST /api/library/check/market-server", func(rw http.ResponseWriter, r *http.Request) {
@@ -1330,6 +1376,9 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			// address, kept with its settings, or on again as it was
 			// (swang20201 on X)
 			res, err = library.ServerOn(in.Name, in.On)
+		case "servers/on-some":
+			// those with no call in 30 days, off at once (gandli on X)
+			res, err = library.ServersOn(in.Names, in.On)
 		case "servers/forget-remote":
 			// an agent on another computer off the lists now, its servers
 			// with it, until it connects again (五斤二十一 on Discord)
@@ -1513,6 +1562,12 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			res, err = library.TakeOverSkills(in.Names)
 		case "skills/leave-found":
 			err = library.LeaveFoundSkills(in.Names)
+		case "skills/found-skip":
+			// agents whose skills aren't looked for (windy on Discord);
+			// a result, so the page says what changed
+			if err = library.SetFoundSkip(in.Agents); err == nil {
+				res = &library.Result{Changed: []string{}, Problems: []library.Problem{}}
+			}
 		case "skills/hand-over":
 			// out of ~/.agents/skills, into the library's own folder (tnt1223)
 			res, err = library.HandOverSkills(oneOrMore(in.Name, in.Names))

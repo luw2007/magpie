@@ -22,9 +22,9 @@ import (
 // field of Provider that is in neither it nor the fields that sync.
 var settingFields = []string{
 	// models
-	"ListOff", "Models", "NoModels", "BestInFamily", "FreeOnly", "PickedFrom", "Delisted", "DelistedAt",
+	"ListOff", "Models", "Match", "NoModels", "BestInFamily", "FreeOnly", "PickedFrom", "Delisted", "DelistedAt",
 	"RefreshEvery", "AutoInclude", "Unlisted", "HiddenDrawers", "HiddenVideomakers", "HiddenAPIModels", "Contexts", "Family",
-	"AccountModels", "AccountModelsAll", "AccountModelsSeen",
+	"AccountModels", "AccountModelsAll", "AccountModelsSeen", "AccountAdded",
 	"DecideModel",
 	// on or off
 	"Off", "OffUntil",
@@ -32,7 +32,7 @@ var settingFields = []string{
 	"Fallback", "Routing", "Sink", "UseFirst", "NoStandIn", "Affinity", "AgentAccounts",
 	// limits and rests
 	"MaxConcurrency", "MaxAccounts", "AccountConcurrency", "AccountWeights", "QueueLimit", "QueueWait", "NoQueue",
-	"FirstToken", "MaxRPM", "MaxSessions", "MaxImages", "ImageSide", "QuotaRest", "QuotaResetAt", "RestCap", "LimitRestOff", "LimitRestCap", "RetryInPlaceOff",
+	"FirstToken", "MaxRPM", "MaxSessions", "MaxImages", "ImageSide", "QuotaRest", "QuotaResetAt", "RestCap", "LimitRestOff", "LimitRestCap", "RetryInPlaceOff", "RetryCount", "RetryCodes", "PassCodes",
 	"AccountCaps", "AccountCapsPermille", "AccountWindowCaps", "AccountWindowCapsPermille", "AccountWindowAmounts", "CapStop", "CapCareful", "KeySpendCaps",
 	"Budgets",
 	// prices and balances

@@ -22,6 +22,9 @@ func TestUsagePeersInLedgerAndPullNow(t *testing.T) {
 	status := http.StatusForbidden
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
+		if status == http.StatusForbidden {
+			w.Write([]byte(`{"error":{"message":"magpie's usage is told to another machine only when magpie is shared on the local network (Settings → Network and sharing → Share on local network) and the request carries its API key"}}`))
+		}
 	}))
 	t.Cleanup(srv.Close)
 	mux := http.NewServeMux()

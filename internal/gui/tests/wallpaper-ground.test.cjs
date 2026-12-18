@@ -151,7 +151,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             // drawn to the bar's own box would show
             if (wall) assert.ok(new Set(ground.map(String)).size > 2, `${where}: the picture's cells under the bar: ${JSON.stringify(ground)}`);
             // at the list's end nothing is under the bar, and it paints
-            // nothing: the label alone, never a band of its own (Antony
+            // nothing: the button alone, never a band of its own (Antony
             // Starr again after v0.1.5753: his window drew the fixed
             // picture to the bar's own box)
             const surface = () => page.evaluate(() => {
@@ -164,7 +164,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             await page.mouse.move(vr.x + vr.width / 2, vr.y + vr.height / 3);
             for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 600);
             await page.waitForFunction(() => !document.querySelector("#view-providers .after-list").classList.contains("over"));
-            assert.deepEqual(await surface(), { over: false, image: "none", color: "rgba(0, 0, 0, 0)" }, `${where}: the bar at the list's end is the label alone`);
+            assert.deepEqual(await surface(), { over: false, image: "none", color: "rgba(0, 0, 0, 0)" }, `${where}: the bar at the list's end is the button alone`);
             assert.deepEqual(errors, [], where);
             await ctx.close();
           }

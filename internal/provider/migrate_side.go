@@ -139,7 +139,7 @@ func init() {
 
 	movers[CommandCodePlanID] = &mover{
 		pkg:    "@magpie-community/opencode-commandcode-auth",
-		min:    "0.1.27", // 0.1.27: the 12 models Command Code runs the web search tool for (#1590) say searchTool, so a client's web_search reaches them as sent (plugins#1836); the reasons for earlier mins are in this line's git history
+		min:    "0.1.32", // 0.1.32: drop non-empty tools on MUSE Responses when tool_choice is none (plugins#2633); earlier mins in git history
 		agents: []string{CommandCodePlanID},
 		out: func() ([]Moving, error) {
 			var out []Moving
@@ -210,7 +210,7 @@ func init() {
 	// the plugin reads cursor-agent's token as the built-in does.
 	movers["cursor"] = &mover{
 		pkg:    "@magpie-community/opencode-cursor-auth",
-		min:    "0.2.84", // 0.2.84: Free plan "Model unavailable on Free" answers 403 instead of 429 quota (plugins#2507, plugins#2509); the reasons for earlier mins are in this line's git history
+		min:    "0.2.88", // 0.2.88: cursor-agent's sign-in read from the OS secret store (Windows auth.dpapi, Linux Secret Service), and cursor-agent.cmd run through cmd.exe (plugins#2598); the reasons for earlier mins are in this line's git history
 		agents: []string{"cursor"},
 		out: func() ([]Moving, error) {
 			if CursorExecutable() == "" || cursorSignedOut() {

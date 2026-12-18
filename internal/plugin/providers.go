@@ -30,7 +30,7 @@ type Method struct {
 	Type  string `json:"type"`
 	Label string `json:"label"`
 	// Labels is Label by the window's language ("zh", "zh-TW", "ja",
-	// "de"), magpie's own field beside OpenCode's (host.js byLang)
+	// "de", "ko"), magpie's own field beside OpenCode's (host.js byLang)
 	Labels map[string]string `json:"labels,omitempty"`
 	// Placeholder is the hint an "api" method gives in its key's field
 	// (magpie's own field: OpenCode's says "API key")
@@ -46,6 +46,13 @@ type Method struct {
 // NoKey is whether an "api" method is signed in to with no key of
 // magpie's asking: keyless, or its prompts ask the key.
 func (m Method) NoKey() bool { return m.Keyless || m.KeyAsked }
+
+// TakesAPIKey is whether an "api" method asks the user for an API key
+// (directly or through its prompts, as KeyAsked does), rather than being
+// a keyless public sign-in or an OAuth flow.
+func (m Method) TakesAPIKey() bool {
+	return m.Type == "api" && (!m.Keyless || m.KeyAsked)
+}
 
 // KeyTitle is what an "api" method's key is asked as: its label, as
 // OpenCode's dialog titles it, unless that only says "API key" (or
@@ -71,18 +78,22 @@ type Cost struct {
 
 // Model is a model a plugin's provider serves, as OpenCode lists it.
 type Model struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	NPM       string   `json:"npm"` // the AI SDK package it is spoken to with
-	URL       string   `json:"url"`
-	APIID     string   `json:"apiId"`
-	Context   int      `json:"context"`
-	Input     int      `json:"input"`
-	Output    int      `json:"output"`
-	Reasoning bool     `json:"reasoning"`
-	Image     bool     `json:"image"`
-	Released  string   `json:"released"`
-	Variants  []string `json:"variants"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	NPM     string `json:"npm"` // the AI SDK package it is spoken to with
+	URL     string `json:"url"`
+	APIID   string `json:"apiId"`
+	Context int    `json:"context"`
+	// MaxContext is the longest window the vendor offers above Context when
+	// asked for, as the plugin gives it (m.maxContext; MiniMax Code's
+	// DeepSeek-Flash is 400K by default and offers 1M at higher usage).
+	MaxContext int      `json:"maxContext,omitempty"`
+	Input      int      `json:"input"`
+	Output     int      `json:"output"`
+	Reasoning  bool     `json:"reasoning"`
+	Image      bool     `json:"image"`
+	Released   string   `json:"released"`
+	Variants   []string `json:"variants"`
 	// Free is set by the plugin on a model the plan serves at no cost to
 	// its allowance (WorkBuddy's "credits": "x0.00")
 	Free bool `json:"free"`
@@ -281,6 +292,15 @@ type Provider struct {
 	MaxAccounts int `json:"maxAccounts,omitempty"`
 }
 
+// TakesAPIKey is whether any of the provider's sign-in methods takes an
+// API key from the user. A plugin whose methods are all OAuth (e.g.
+// agy-tui, agy-cli) or keyless public access (e.g. OpenCode Zen Free)
+// returns false, even when its callback saves an OpenCode "api" record
+// holding an opaque handle or token instead of a refresh token.
+func (p Provider) TakesAPIKey() bool {
+	return slices.ContainsFunc(p.Methods, Method.TakesAPIKey)
+}
+
 // Option is a switch a plugin declares for its provider (auth.options,
 // #2038): magpie shows it, keeps the user's value in settings'
 // PluginOptions and hands it to the plugin (input.magpie.option). A change
@@ -294,7 +314,7 @@ type Option struct {
 	// says turning it on does something the user should agree to
 	Confirm string `json:"confirm,omitempty"`
 	// Labels, Descriptions and Confirms are the same words in the window's
-	// other languages, by its language ("zh", "zh-TW", "ja", "de"), as a
+	// other languages, by its language ("zh", "zh-TW", "ja", "de", "ko"), as a
 	// page's Titles are (plugins#590); the plain ones are the fallback
 	Labels       map[string]string `json:"labels,omitempty"`
 	Descriptions map[string]string `json:"descriptions,omitempty"`
@@ -399,6 +419,9 @@ type Account struct {
 	Key       string `json:"key"`
 	Type      string `json:"type"`
 	AccountID string `json:"accountId"`
+	// Plan is the subscription plan kept in plugin-auth.json (metadata.plan
+	// or plan), when the plugin records one.
+	Plan string `json:"plan,omitempty"`
 	// Hint tells an account with no id from another: the end of its key.
 	Hint string `json:"hint,omitempty"`
 	// Models are the ids of the provider's models this account has, when
@@ -1282,6 +1305,43 @@ func Settle() {
 	SetEfficiencyMode(false)
 }
 
+// CachedBySpec returns the last known providers for every plugin in
+// plugins.json, including plugins currently switched off, with sign-ins
+// refreshed from plugin-auth.json and without starting the host.
+func CachedBySpec() map[string][]Provider {
+	checkList()
+	l := list()
+	if len(l.Plugins) == 0 {
+		return nil
+	}
+	provMu.Lock()
+	ps := provCache
+	provMu.Unlock()
+	if ps == nil {
+		ps = savedProviders()
+	}
+	have := map[string]bool{}
+	for _, e := range l.Plugins {
+		have[e.Spec] = true
+	}
+	auth := readAuth()
+	out := map[string][]Provider{}
+	for _, p := range ps {
+		if !have[p.Spec] {
+			continue
+		}
+		p.Accounts = accountsOf(auth, p.ID)
+		p.SignedIn = len(p.Accounts) > 0
+		p.AuthType = ""
+		if p.SignedIn {
+			p.AuthType = p.Accounts[0].Type
+			p.AccountID = p.Accounts[0].AccountID
+		}
+		out[p.Spec] = append(out[p.Spec], p)
+	}
+	return out
+}
+
 // Cached is the plugins' providers as last asked, without starting the
 // host: what is known of them when magpie has only just started. A
 // provider's sign-in is read afresh from plugin-auth.json.
@@ -1371,9 +1431,11 @@ type storedAuth struct {
 	Expires   json.RawMessage `json:"expires"`
 	AccountID string          `json:"accountId"`
 	Email     string          `json:"email"`
+	Plan      string          `json:"plan"`
 	Key       string          `json:"key"`
 	Metadata  struct {
 		Email string `json:"email"`
+		Plan  string `json:"plan"`
 	} `json:"metadata"`
 }
 
@@ -1447,7 +1509,8 @@ func accountsOf(auth map[string]storedAuth, provider string) []Account {
 			continue
 		}
 		who := firstNonEmpty(a.AccountID, a.Metadata.Email, a.Email)
-		acct := Account{Key: k, Type: a.Type, AccountID: who}
+		plan := strings.TrimSpace(firstNonEmpty(a.Metadata.Plan, a.Plan))
+		acct := Account{Key: k, Type: a.Type, AccountID: who, Plan: plan}
 		if a.Type == "api" && len(a.Key) >= 12 {
 			acct.Hint = a.Key[len(a.Key)-4:]
 		}

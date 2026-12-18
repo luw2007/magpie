@@ -306,10 +306,23 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 		s, ok := sessions.Find(q.Get("agent"), q.Get("id"))
 		if !ok {
 			if _, found := usage.GatewaySessionByID(q.Get("agent"), q.Get("id"), nil); found {
-				t, err := sessions.GatewayTranscript(q.Get("agent"), q.Get("id"))
+				a, id := q.Get("agent"), q.Get("id")
+				after, _ := strconv.Atoi(q.Get("after"))
+				var (
+					t   sessions.Transcript
+					err error
+				)
+				if find := sessions.NeedleOf(q.Get("find")); find != "" && after <= 0 {
+					t, err = sessions.GatewayTranscriptAt(a, id, find)
+				} else {
+					t, err = sessions.GatewayTranscriptAfter(a, id, after)
+				}
 				if err != nil {
 					fail(rw, err)
 					return
+				}
+				if after <= 0 {
+					t, _ = sessions.GatewayCounted(a, id, t)
 				}
 				writeJSON(rw, t)
 				return
@@ -527,6 +540,19 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 			return
 		}
 		c, err := sessions.CarryOver(s, in.To)
+		if errors.Is(err, sessions.ErrCarryFolder) && !isWeb(w) {
+			// Only the native picker supplies a replacement folder. Keep
+			// Crew's own project unchanged and check consent again.
+			var folder string
+			folder, err = w.ChooseFolder("Choose a project")
+			if err == nil && folder == "" {
+				writeJSON(rw, map[string]bool{"canceled": true})
+				return
+			}
+			if err == nil {
+				c, err = sessions.CarryOverInFolder(s, in.To, folder)
+			}
+		}
 		if err != nil {
 			fail(rw, err)
 			return
@@ -561,14 +587,10 @@ func keptOf(only string) sessions.Kept {
 
 func sessionMarkdown(agentID, id string, keep sessions.Kept) (stem string, md []byte, err error) {
 	s, ok := sessions.Find(agentID, id)
-	var t sessions.Transcript
 	if !ok {
 		g, found := usage.GatewaySessionByID(agentID, id, nil)
 		if !found {
 			return "", nil, errors.New("no such session")
-		}
-		if t, err = sessions.GatewayTranscript(agentID, id); err != nil {
-			return "", nil, err
 		}
 		s = gatewaySession(g)
 	}
@@ -582,7 +604,7 @@ func sessionMarkdown(agentID, id string, keep sessions.Kept) (stem string, md []
 	if ok {
 		err = sessions.WriteMarkdownKept(&b, s, wslName(name, s), keep)
 	} else {
-		err = sessions.WriteGatewayMarkdownKept(&b, s, name, t, keep)
+		err = sessions.WriteGatewaySessionMarkdownKept(&b, s, name, keep)
 	}
 	if err != nil {
 		return "", nil, err
@@ -756,6 +778,8 @@ func writeOverview(rw http.ResponseWriter, days int, agentID, model, cwd string)
 	overviews.Unlock()
 	if k == nil {
 		overviewsMade.Add(1)
+		// Keep both token rankings in one response: the cache switch
+		// changes the top eight without requesting another overview.
 		k = &overviewKept{out: st.Overview(agentID, model, cwd, 8)}
 		for _, top := range k.out.Top {
 			for i := range top {

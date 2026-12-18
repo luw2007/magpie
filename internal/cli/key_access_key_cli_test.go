@@ -27,7 +27,7 @@ func TestKeyAccessKeyCmd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p.KeyAccessKeys[provider.KeyID("k2")]
+		return p.KeyAccessKeys[p.Keys[1].ID]
 	}
 	if err := providerCmd([]string{"provider", "key-access-key", "volc", "Team", "AK-2", "SK-2"}); err != nil {
 		t.Fatal(err)

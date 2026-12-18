@@ -65,6 +65,7 @@ async function loadGatewayKeys() {
     // A fresh list also refreshes a selected credential, which may have rotated.
     connectSecret = null;
     gatewayKeys = out.keys || [];
+    gatewayAccountNames = out.accountNames || gatewayAccountNames;
     gatewayAccountGroups = out.accountGroups || gatewayAccountGroups;
     gatewayKeysErr = "";
     renderGatewayKeys();
@@ -93,11 +94,18 @@ async function refreshGatewayKeys() {
   try { out = await api("caller-keys"); } catch { return; }
   if (read !== gatewayKeysRead || gatewayKeysBusy) return;
   const keys = out.keys || [];
-  if (JSON.stringify(keys) === JSON.stringify(gatewayKeys)) return;
+  const names = out.accountNames || gatewayAccountNames;
+  const groups = out.accountGroups || gatewayAccountGroups;
+  if (
+    JSON.stringify(keys) === JSON.stringify(gatewayKeys) &&
+    JSON.stringify(names) === JSON.stringify(gatewayAccountNames) &&
+    JSON.stringify(groups) === JSON.stringify(gatewayAccountGroups)
+  ) return;
+  if (gatewayKeyDraft !== null || gatewayLimit !== null || $("#gatewayKeys .rename-in")) return;
   gatewayKeys = keys;
-  gatewayAccountNames = out.accountNames || gatewayAccountNames;
-  gatewayAccountGroups = out.accountGroups || gatewayAccountGroups;
-  if (gatewayKeyDraft === null && gatewayLimit === null && !$("#gatewayKeys .rename-in")) renderGatewayKeys();
+  gatewayAccountNames = names;
+  gatewayAccountGroups = groups;
+  renderGatewayKeys();
 }
 // the timer: only while the Gateway page is in sight, as a look with
 // nothing to do wakes the web content process all the same (#3185), and
@@ -1820,6 +1828,7 @@ const accountRestLines = (p, user) => {
 };
 
 // a key's rest, worded as the Routing page words a failure
-const KEY_FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", verify: "needs verification", refused: "refused (safety filter)", proxy: "proxy not reachable", slow: "slow to start", suspended: "suspended by the vendor", restricted: "restricted by the vendor" };
-// Rest.Rate: the vendor called it a rate limit
-const keyFail = (r) => r.why === "quota" && r.rate ? KEY_FAIL.rate : KEY_FAIL[r.why] || "failed";
+const KEY_FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", verify: "needs verification", refused: "refused (safety filter)", proxy: "proxy not reachable", slow: "slow to start", suspended: "suspended by the vendor", restricted: "restricted by the vendor", overloaded: "servers overloaded" };
+// Rest.Rate: the vendor called it a rate limit; Rest.By "overloaded":
+// the vendor's servers were too busy, not the account (DongMou85990 on X)
+const keyFail = (r) => r.why === "quota" && r.rate ? KEY_FAIL.rate : r.why === "other" && r.by === "overloaded" ? KEY_FAIL.overloaded : KEY_FAIL[r.why] || "failed";

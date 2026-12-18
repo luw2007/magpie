@@ -166,7 +166,7 @@ func (p Provider) PlanServing(model string) func(KeyAccount) bool {
 	}
 	lists := map[string][]string{} // each plan's, found once
 	return func(k KeyAccount) bool {
-		if m, ok := p.AccountModels[k.ID]; ok && containsFold(m, model) {
+		if m, ok := p.AccountModels[k.ID]; ok && containsFold(m, model) || p.accountAdds(k.ID, model) {
 			return true
 		}
 		l, ok := lists[k.Plan]

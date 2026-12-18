@@ -22,7 +22,8 @@ import (
 var keySurfaceNeither = []string{
 	"GET /{$}", "GET /v1", "GET /v1/{$}", "/",
 	// usage, a key's own limits and slots, the Library's skills
-	"GET /v1/magpie/usage", "GET /v1/magpie/usage/requests", "POST /v1/magpie/usage/requests",
+	"GET /v1/magpie/usage", "GET /v1/magpie/usage/days", "GET /v1/magpie/usage/requests", "POST /v1/magpie/usage/requests",
+	"GET " + PeerTracePath, "GET " + PeerTraceHistoryPath, "GET " + PeerTraceRoutePath,
 	"GET /v1/magpie/limit", "GET /v1/magpie/concurrency", "GET /v1/magpie/library",
 	"GET " + SkillsArchivePath, "GET " + SkillsPullPath,
 	// a release's file for another magpie's update (update_files.go)

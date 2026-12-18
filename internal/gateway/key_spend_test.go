@@ -106,7 +106,7 @@ func TestKeySpendCapPassesTheKeyOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pp.KeySpendCaps[provider.KeyID("sk-team")] = provider.SpendCap{USD: 5, CNY: &yuan36, Rate: 7.2, Period: provider.SpendTotal, Since: since}
+	pp.KeySpendCaps[pp.Keys[0].ID] = provider.SpendCap{USD: 5, CNY: &yuan36, Rate: 7.2, Period: provider.SpendTotal, Since: since}
 	if err := provider.Save(*pp); err != nil {
 		t.Fatal(err)
 	}

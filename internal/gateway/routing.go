@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tidwall/gjson"
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/egress"
 	"github.com/yetone/magpie/internal/lazyre"
@@ -141,8 +142,9 @@ func plainUnavailable(c candidate, status int, body []byte) bool {
 	default:
 		return false
 	}
+	_, refused := policyRefusal(body)
 	return failureOf(c, status, body) == failOther && !vendorOverloaded(status, body) &&
-		!modelRefused(status, body) && !codexReset(status, body) && !protectionRefused(status, body) &&
+		!modelRefused(status, body) && !codexReset(status, body) && !protectionRefused(status, body) && !refused &&
 		!bodyHas(body, didNotStream) && !unansweredWords.Match(body) && refusalWords(status, body) != ""
 }
 
@@ -249,6 +251,7 @@ func clearRest(key string) {
 	delete(restingUntil.note, key)
 	delete(restingUntil.askedResting, key) // back, it is handed requests again
 	restingUntil.Unlock()
+	forgetLacks(key, false) // it answered the model (lacking)
 	if kept {
 		saveRests() // its rung starts over after a restart too
 	}
@@ -372,16 +375,10 @@ func creditBackoff(id string, header http.Header, body []byte, now time.Time) (d
 	return creditLadder[min(n, len(creditLadder))-1], "credit", n, true
 }
 
-// pointsSpent: AStudio's (iFlytek Astron Studio) 429 for an account
-// whose points are spent, "Astron points exhausted" (煮酒 on Discord: on
-// DeepSeek, GLM-5.2 and Auto, which spend 通用积分). It names no credit or
-// quota, so it read as a rate limit: the account was asked again and
-// again, the request held for the provider's patience, and the agent told
-// it was rate limited. Points are the account's money, as a wallet's
-// balance is (creditWords, brokeWords). Only Astron's words: "points
-// exhausted" alone is also a rate limiter's (rate-limiter-flexible counts
-// requests as points), which a moment does mend.
-const pointsSpent = `\bastron points exhausted\b`
+// pointsSpent: AStudio's 429 for an account whose points are spent,
+// "Astron points exhausted": the account's money, as a wallet's balance is
+// (creditWords, brokeWords). provider.PointsSpent owns the words.
+const pointsSpent = provider.PointsSpent
 
 // allowanceSpent: words saying an allowance is used up, in either order
 // ("You've used this period's free allowance", "allowance exhausted"),
@@ -542,6 +539,18 @@ var (
 	// isn't out of anything (demanded). Antigravity's "exhausted your
 	// capacity on this model" is its quota, so capacity alone isn't one.
 	demandWords = lazyre.New(`(?i)high demand|(?:heavy|high|unusually high|increased) (?:load|traffic|volume)|experiencing (?:high|heavy|unusually high|increased) (?:demand|load|traffic|volume)|(?:at|over) capacity|capacity (?:issues?|constraints?)|(?:servers?|service|system|model) (?:is |are )?(?:currently |temporarily )?(?:busy|overloaded)|\boverloaded\b|try again shortly|服务器?(?:繁忙|忙碌)|系统繁忙|负载(?:过高|较高|已满)|访问(?:量|人数)?过(?:多|大)`)
+	// originGuess: a CDN's guess, in its own error page, at why the server
+	// behind it failed: Cloudflare's 502 "The origin web server returned an
+	// invalid or incomplete response to Cloudflare. This typically
+	// indicates the origin is overloaded or misconfigured." (HeavenZhi on
+	// X, #10287, a relay's DeepSeek behind it). The relay's server broke a
+	// reply once; no vendor said it is too busy. Read as an overload, the
+	// lone provider wasn't asked again in place, rested on the overload
+	// ladder, and the requests after it were answered "(overloaded: not
+	// asked again before …)" without one try (overloadHeld). Not words
+	// that say overloaded (demanded, saidOverloaded): the 502 is a busy
+	// moment as any other's (busyStatus)
+	originGuess = lazyre.New(`(?i)\bthe origin(?: web)?(?: server)? (?:is|was|may be|might be|could be|seems to be|appears to be) (?:\w+ )?overloaded\b`)
 	// spentSaidWords say an account is out of what it pays for: its balance
 	// (brokeWords) or its allowance used up, which a moment doesn't mend,
 	// busy words beside them or not
@@ -1504,6 +1513,7 @@ func (s *Server) Unrest(key string) bool {
 	delete(restingUntil.note, key)
 	liftedLocked(key, time.Now())
 	restingUntil.Unlock()
+	forgetLacks(key, true) // asked again, its models too (lacking)
 	saveDropped()
 	if kept {
 		saveRests()
@@ -1531,6 +1541,7 @@ func (s *Server) UnrestAll(key string) int {
 	}
 	liftedLocked(key, now)
 	restingUntil.Unlock()
+	forgetLacks(key, true)
 	// and the notices of its models whose rests ended already
 	for _, n := range LimitNoticesUnder(key + "/") {
 		if dropNotice(n.Key) {
@@ -1975,12 +1986,16 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	// says that status where the rest is shown — first among equals the
 	// one its stream's error frame named outright (#4855)
 	status = failedNamed(header, carriedStatus(status, body))
+	// the wait its body carries counts as one its headers said: the
+	// ChatGPT backend's overload says it there (#9332)
+	header = withCarriedWait(header, body)
 	now := time.Now()
 	d := fallbackCooldown
 	why := failureOf(c, status, body)
-	if imageSizeLimitRefused(status, body) {
-		// The provider is fine for smaller images; only this request's image
-		// exceeds its limit, so a group may try a sibling without cooling it.
+	if imageLimitRefused(status, body) {
+		// The provider is fine for smaller or fewer images (#7870, #10284);
+		// only this request exceeds its cap, so a group may try a sibling
+		// without cooling it.
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
 	if why == failOther && azureSuspended(c, status) {
@@ -2074,11 +2089,10 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 		// none is set aside and the failure counts nowhere
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
-	if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnprocessableEntity {
-		// a 403 too: Factory's usage policy check refuses at 403
-		// (content_policy_rejected), which failureOf alone reads as the
-		// account's; and a 422, NVIDIA NIM's content safety screening
-		// (nimScreened)
+	if status >= http.StatusBadRequest {
+		// 400, 403 (Factory's content_policy_rejected), 422 (NVIDIA NIM's
+		// content safety screening), 451, or a 502 wrapping Anthropic's
+		// safeguards refusal (#10216): read from the vendor's error object
 		if _, ok := policyRefusal(body); ok {
 			// the safety filter refused the request's content (#3274:
 			// Codex's 400 cyber_policy), read from the vendor's error
@@ -2586,9 +2600,9 @@ func demandRefused(status int, w []byte) bool {
 // demanded says an error's words (wordsOf) are the vendor too busy for
 // anyone just now (demandWords), and say nothing of a balance or an
 // allowance spent (brokeWords, spentSaidWords). Words in a link don't
-// count.
+// count, nor a CDN's guess at its origin (originGuess).
 func demanded(w []byte) bool {
-	w = urlWords.ReplaceAll(w, nil)
+	w = originGuess.ReplaceAll(urlWords.ReplaceAll(w, nil), nil)
 	return demandWords.Match(w) && !brokeWords.Match(w) && !spentSaidWords.Match(w)
 }
 
@@ -2870,7 +2884,8 @@ func restSlow(c candidate, now time.Time) (Rest, bool) {
 // how many overloads in a row that makes: overloadRest() the first time,
 // twice as long for each one after, up to 20 times that (10 minutes),
 // each a fifth longer or shorter at random; never shorter than the vendor's
-// Retry-After, up to overloadRestMost. Overloaded again while it still
+// Retry-After, or the one its body carries (withCarriedWait), up to
+// overloadRestMost. Overloaded again while it still
 // rests (asked all the same, as the last one left, or by another request
 // that took it before the rest) keeps the count where it is, so one
 // request's tries don't climb it; it climbs once a rest is over and the
@@ -3346,6 +3361,64 @@ func resetsNoted(h http.Header, now time.Time) time.Duration {
 	return time.Unix(n, 0).Sub(now)
 }
 
+// carriedWaitHeaders are the headers a failure's body may carry its wait
+// in (withCarriedWait).
+var carriedWaitHeaders = []string{"Retry-After-Ms", "Retry-After"}
+
+// withCarriedWait is header with the wait a failure's body carries in a
+// headers object of its own, when the reply's headers say none: the
+// ChatGPT backend's server_is_overloaded says how long to stay away
+// there, {"error":{"code":"server_is_overloaded",…,"headers":
+// {"retry-after":"371","retry-after-ms":"371000"}}}, over HTTP, in a
+// stream's response.failed (whose failure body is that error object,
+// eventOf) and beside an error event's error. Codex waits it out before
+// it asks again (codex-rs sse/responses_error.rs, retry_after_header),
+// and a WebSocket's error frame had its headers read so already
+// (codexSocketError). Unread, an overloaded seat rested 30s, 60s, 120s
+// and was asked again in each of its 5 or 6 minutes, and answered 529
+// every time (DongMou85990 on X, #9332). header itself when the body
+// carries nothing, or the reply said a wait of its own.
+func withCarriedWait(header http.Header, body []byte) http.Header {
+	for _, k := range carriedWaitHeaders {
+		if header.Get(k) != "" {
+			return header
+		}
+	}
+	b := bytes.TrimSpace(body)
+	if len(b) == 0 || b[0] != '{' || !bytes.Contains(b, []byte(`"headers"`)) {
+		return header
+	}
+	// the first value alone: a stream's failure says its message after
+	// the error object (eventOf)
+	var first json.RawMessage
+	if json.NewDecoder(bytes.NewReader(b)).Decode(&first) != nil {
+		return header
+	}
+	var out http.Header
+	for _, path := range []string{"error.headers", "response.error.headers", "headers"} {
+		gjson.GetBytes(first, path).ForEach(func(k, v gjson.Result) bool {
+			for _, name := range carriedWaitHeaders {
+				if strings.EqualFold(k.String(), name) && (v.Type == gjson.String || v.Type == gjson.Number) {
+					if out == nil {
+						out = header.Clone()
+						if out == nil {
+							out = http.Header{}
+						}
+					}
+					if out.Get(name) == "" {
+						out.Set(name, v.String())
+					}
+				}
+			}
+			return true
+		})
+	}
+	if out == nil {
+		return header
+	}
+	return out
+}
+
 // retryAfter is when a vendor says to try again: Retry-After, in seconds
 // or as a date, or the reset headers of OpenAI's and Anthropic's kind.
 func retryAfter(h http.Header, now time.Time) time.Duration {
@@ -3463,6 +3536,16 @@ var priceClock = time.Now
 type seatPrice struct {
 	in, out, cache float64
 	peak           bool
+}
+
+func seatPriceOf(c candidate, set settings.Settings, at time.Time) (seatPrice, bool) {
+	pr, ok := c.p.PriceAt(set, c.model, at)
+	if !ok {
+		return seatPrice{}, false
+	}
+	peak := pr.Peak.At(at)
+	pr = pr.In(at)
+	return seatPrice{in: pr.Input, out: pr.Output, cache: pr.CacheRead, peak: peak}, true
 }
 
 type allowanceKey struct {
@@ -3736,14 +3819,12 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 		set, at := settings.Shared(), priceClock()
 		wg.price = map[string]seatPrice{}
 		for i, c := range cs {
-			pr, ok := c.p.PriceAt(set, c.model, at)
+			pr, ok := seatPriceOf(c, set, at)
 			if !ok {
 				continue
 			}
-			peak := pr.Peak.At(at)
-			pr = pr.In(at)
-			seats[i].Priced, seats[i].Cost, seats[i].CacheCost = true, pr.Input+pr.Output, pr.CacheRead
-			wg.price[c.restID()] = seatPrice{in: pr.Input, out: pr.Output, cache: pr.CacheRead, peak: peak}
+			seats[i].Priced, seats[i].Cost, seats[i].CacheCost = true, pr.in+pr.out, pr.cache
+			wg.price[c.restID()] = pr
 		}
 	}
 	if st.ByWindow {

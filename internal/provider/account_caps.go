@@ -176,6 +176,9 @@ func (p Provider) CapShares() (all map[string]float64, windows map[string]map[st
 // read failed: unknown is not spent) or each is below its share.
 func (p Provider) KeyCapHeld(k KeyAccount, model string, now time.Time, read func(Provider) (Allowance, bool)) *CapHold {
 	caps := p.CapsOf(k.ID)
+	if !caps.Holds() && k.Key != "" {
+		caps = p.CapsOf(KeyID(k.Key))
+	}
 	if !caps.Holds() {
 		return nil
 	}
@@ -195,6 +198,9 @@ func (p Provider) KeyCapHeld(k KeyAccount, model string, now time.Time, read fun
 // X, #7773). Nil when it isn't held, or holds every model.
 func (p Provider) KeyCapLeaves(k KeyAccount, now time.Time, read func(Provider) (Allowance, bool)) []string {
 	caps := p.CapsOf(k.ID)
+	if !caps.Holds() && k.Key != "" {
+		caps = p.CapsOf(KeyID(k.Key))
+	}
 	if !caps.Holds() {
 		return nil
 	}

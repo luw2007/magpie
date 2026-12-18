@@ -351,6 +351,14 @@ type Provider struct {
 	// (noteBusy): the agent is told, or the group's other members are
 	// asked (#1421). Off, the default, it is asked again as before.
 	RetryInPlaceOff bool `json:"retryInPlaceOff,omitempty"`
+	// RetryCount, RetryCodes and PassCodes are its own of Settings' (how
+	// many more times a failed request is asked again in place, the
+	// statuses asked again and those that go straight to the agent,
+	// #10287), each over the one in Settings when set. RetryInPlaceOff
+	// asks it again in place no matter the count.
+	RetryCount *int   `json:"retryCount,omitempty"`
+	RetryCodes string `json:"retryCodes,omitempty"`
+	PassCodes  string `json:"passCodes,omitempty"`
 
 	// PriceRate is what the provider charges against the official price
 	// (ITea312, #819): a relay that bills 0.8× or 1.5× of it. It scales the
@@ -530,8 +538,8 @@ type Provider struct {
 	// host to HTTP for a while once it refuses the handshake, as
 	// chatgpt.com is; SocketOn tries it every time and falls back without
 	// that; SocketOff is HTTP alone. "", the default, is auto for ChatGPT
-	// and a key's provider at an https Responses URL, HTTP alone elsewhere
-	// (SocketMode). ChatGPT and a provider of a key with a Responses URL
+	// and a key's provider at OpenAI's own https Responses URL, HTTP alone
+	// elsewhere, a relay included (SocketMode, #10309). ChatGPT and a provider of a key with a Responses URL
 	// take it (TakesSocket), and a Copilot account takes off (#9074). Set
 	// with `magpie provider set <id> socket=`.
 	Socket string `json:"socket,omitempty"`
@@ -681,6 +689,12 @@ type Provider struct {
 	// which the list never left out on purpose (see AccountServes). A list
 	// saved before it was kept has none, and is read by release date.
 	AccountModelsSeen map[string][]string `json:"accountModelsSeen,omitempty"`
+	// AccountAdded is, for each account (its name in lower case) or key
+	// (its KeyID), the model ids the user added to it beyond the
+	// provider's list (account_added.go): a model a Claude account was
+	// given that no list names. They are listed with the provider's, and
+	// go to the accounts that added them alone.
+	AccountAdded map[string][]string `json:"accountAdded,omitempty"`
 	// AccountCaps is, for a subscription, the share (1–99) of its usage
 	// windows each account the user capped is used to at most, by its name
 	// in lower case: past it, routing takes the account for used up until
@@ -790,6 +804,10 @@ type Provider struct {
 	// keyPeak is the peak hours read with the key's rate (#7286), set by
 	// atKeyRate alone when it prices at that rate
 	keyPeak *keyRatePeak
+	// modelAPIs holds unsaved per-model API overrides for one in-memory
+	// operation (such as testing a model in the editor before Save); set by
+	// WithModelAPIs alone. An empty protocol clears a saved override to Auto.
+	modelAPIs map[string]Protocol
 
 	// BalanceURL, when set, is where the vendor tells what is left on a
 	// key, asked with the key the way a chat request carries it; BalancePath
@@ -858,6 +876,15 @@ type Provider struct {
 	// Models the user chose to expose. Empty means "the preset's picks, or
 	// everything the vendor lists when that list is short" — unless NoModels.
 	Models []string `json:"models,omitempty"`
+	// Match are patterns picking models beside Models, as a routing
+	// group's Match does (groupmatch.go: a glob with *, "re:…", "free:…"),
+	// over the model's "provider/model" id or its own id (abcd___1 on
+	// Discord: every GLM OpenCode lists, today's and those it lists
+	// later). What they match is worked out each time the provider is
+	// read (MatchedOf), never written into Models. With patterns and no
+	// Models, only the models they match are served, none while they
+	// match none. A file without it reads as before. See pickmatch.go.
+	Match []string `json:"match,omitempty"`
 	// NoModels is the user's Select none (#1818): with no Models picked,
 	// none of its models are served — not to agents, not to any routing
 	// group, not by a "provider/model" id — while its balance and usage
@@ -1294,6 +1321,7 @@ func (p Provider) clone() Provider {
 	}
 	p.Fallback = slices.Clone(p.Fallback)
 	p.Models = slices.Clone(p.Models)
+	p.Match = slices.Clone(p.Match)
 	p.PickedFrom = slices.Clone(p.PickedFrom)
 	p.Delisted = slices.Clone(p.Delisted)
 	p.AutoInclude = slices.Clone(p.AutoInclude)
@@ -1348,6 +1376,13 @@ func (p Provider) clone() Provider {
 		}
 		p.AccountModelsSeen = m
 	}
+	if p.AccountAdded != nil {
+		m := make(map[string][]string, len(p.AccountAdded))
+		for k, v := range p.AccountAdded {
+			m[k] = slices.Clone(v)
+		}
+		p.AccountAdded = m
+	}
 	p.RateWindows = slices.Clone(p.RateWindows)
 	p.Addresses = slices.Clone(p.Addresses)
 	p.HiddenDrawers = slices.Clone(p.HiddenDrawers)
@@ -1367,6 +1402,10 @@ func (p Provider) clone() Provider {
 	if p.MaxAccounts != nil {
 		v := *p.MaxAccounts
 		p.MaxAccounts = &v
+	}
+	if p.RetryCount != nil {
+		v := *p.RetryCount
+		p.RetryCount = &v
 	}
 	if p.ZhipuTeam != nil {
 		v := *p.ZhipuTeam
@@ -1511,6 +1550,7 @@ func accountSettings(a, pk Provider) Provider {
 	// plugin's provider too (isee1_1 on Discord)
 	a.Unredacted = pk.Unredacted
 	a.Proxy, a.AccountProxies, a.AccountModels, a.AccountModelsAll, a.AccountModelsSeen = pk.Proxy, pk.AccountProxies, pk.AccountModels, pk.AccountModelsAll, pk.AccountModelsSeen
+	a.AccountAdded = pk.AccountAdded
 	a.AccountCaps, a.AccountWindowCaps, a.AccountWindowAmounts = pk.AccountCaps, pk.AccountWindowCaps, pk.AccountWindowAmounts
 	a.AccountCapsPermille, a.AccountWindowCapsPermille = pk.AccountCapsPermille, pk.AccountWindowCapsPermille
 	a.CapStop, a.CapCareful = pk.CapStop, pk.CapCareful
@@ -1536,6 +1576,8 @@ func accountSettings(a, pk Provider) Provider {
 	// and the most they rest for a limit, and whether one is asked again
 	// in place (#1421)
 	a.LimitRestCap, a.RetryInPlaceOff = pk.LimitRestCap, pk.RetryInPlaceOff
+	// and how often and on what it is asked again (#10287)
+	a.RetryCount, a.RetryCodes, a.PassCodes = pk.RetryCount, pk.RetryCodes, pk.PassCodes
 	// what it bills against the official price (#819): an account's editor
 	// sets it as a key provider's does (PaulT on Discord, Codex)
 	a.PriceRate = pk.PriceRate
@@ -1801,6 +1843,7 @@ func save(p Provider, picked bool, stamps stampMode) error {
 							p.AccountModelsAll = stableKeySettings([]KeyAccount{old}, p.AccountModelsAll)
 							p.AccountProxies = stableKeySettings([]KeyAccount{old}, p.AccountProxies)
 							p.AccountModelsSeen = stableKeySettings([]KeyAccount{old}, p.AccountModelsSeen)
+							p.AccountAdded = stableKeySettings([]KeyAccount{old}, p.AccountAdded)
 							p.AccountConcurrency = stableKeySettings([]KeyAccount{old}, p.AccountConcurrency)
 							p.AccountWeights = stableKeySettings([]KeyAccount{old}, p.AccountWeights)
 							p.AccountCaps = stableKeySettings([]KeyAccount{old}, p.AccountCaps)
@@ -2049,7 +2092,9 @@ func delistedWith(p Provider, was *Provider) []string {
 //
 // A plugin's list is followed in the background too: the listing after a
 // sign-out sets aside the picks of models gone with the account
-// (plugin.OnRelisted), and an editor open meanwhile still holds them.
+// (plugin.OnRelisted), and an editor open meanwhile still holds them. So
+// is any list fetched on a schedule (KeepListsFresh), a vendor's list of
+// a provider of keys by default (KeptListEvery).
 func goneKeptAside(p Provider, was *Provider) ([]string, []string) {
 	if was == nil || len(was.Delisted) == 0 || len(p.Models) == 0 {
 		return p.Models, p.Delisted
@@ -2057,10 +2102,10 @@ func goneKeptAside(p Provider, was *Provider) ([]string, []string) {
 	plugged := false
 	if !p.IsRemoteMagpie() {
 		q, err := Find(p.ID)
-		if err != nil || !q.IsPlugin() {
+		if err != nil || !q.ListFollowed() {
 			return p.Models, p.Delisted
 		}
-		plugged = true
+		plugged = q.IsPlugin()
 	}
 	now := liveIDs(p.ID)
 	if plugged {
@@ -2651,6 +2696,10 @@ func normalize(p Provider) Provider {
 	}
 	p.AccountModelsAll = normalModelsAll(p.AccountModelsAll, p.AccountModels)
 	p.AccountModelsSeen = normalModelsSeen(p.AccountModelsSeen, p.AccountModels)
+	p.AccountAdded = normalAccountModels(p.AccountAdded)
+	if p.Account == nil {
+		p.AccountAdded = stableKeySettings(p.Keys, p.AccountAdded)
+	}
 	p.AccountCaps = normalAccountCaps(p.AccountCaps)
 	p.AccountWindowCaps = normalWindowCaps(p.AccountWindowCaps)
 	p.AccountCapsPermille = normalCapsPermille(p.AccountCapsPermille, p.AccountCaps)
@@ -2710,10 +2759,16 @@ func normalize(p Provider) Provider {
 	if RateReadHoursOK(p.RateReadHours) != "" {
 		p.RateReadHours = 0
 	}
-	if len(p.Models) > 0 {
+	p.Match = cleanMatch(p.Match)
+	if p.picking() {
 		p.NoModels = false // a pick is no longer Select none
+		if p.DecideOnly() {
+			// Bailian's decision model picked by the id it had before
+			// 12-15 is the one it has now (DecideModelSent)
+			p.Models = p.currentPicks(p.Models)
+		}
 	}
-	if len(p.Models) > 0 || p.NoModels {
+	if p.picking() || p.NoModels {
 		p.BestInFamily = false // nor Best in family
 		p.FreeOnly = false     // nor Free only
 	}
@@ -2830,7 +2885,13 @@ func normalize(p Provider) Provider {
 	if p.Decide == "" {
 		p.Decide = p.googleDecisions()
 	}
-	if p.Routing != Ordered && p.Routing != Rotate && p.Routing != LeastUsed && p.Routing != Pace && p.Routing != Weighted && p.Routing != FreeFirst && p.Routing != Fastest && p.Routing != Drain && !PluginRouting(p.Routing) {
+	// one asked at NVIDIA NIM's hosted API, the nvidia preset's or a
+	// custom one at its host, answers Perplexity's decider at its
+	// /v1/decisions on the same key (#9634)
+	if p.Decide == "" {
+		p.Decide = p.nvidiaDecisions()
+	}
+	if p.Routing != Ordered && p.Routing != Rotate && p.Routing != LeastUsed && p.Routing != Pace && p.Routing != Weighted && p.Routing != FreeFirst && p.Routing != Fastest && p.Routing != Drain && p.Routing != PaceDrain && !PluginRouting(p.Routing) {
 		p.Routing = ""
 	}
 	if !slices.Contains(Affinities, p.Affinity) {
@@ -2874,6 +2935,11 @@ func normalize(p Provider) Provider {
 	// and a Mistral provider saved before the preset had its Responses
 	// API, where its chat completions are (mistral_responses.go)
 	p.mistralResponsesFilled()
+	// and a Bailian Token Plan provider saved before the preset had its
+	// Responses API (#9203), where its chat completions are
+	if p.Preset == "bailian-token-plan" && p.Account == nil && p.Responses == "" && strings.EqualFold(openAIBase(p.Chat), bailianTokenPlanBase) {
+		p.Responses = bailianTokenPlanBase
+	}
 	// Azure OpenAI's resource, however its endpoint was pasted, is asked
 	// on its v1 API, chat completions and Responses both (azure.go)
 	p.azureEndpoints()
